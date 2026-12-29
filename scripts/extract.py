@@ -2992,6 +2992,9 @@ def selected_crates(crate: str | None) -> list[str]:
 
 
 def cmd_generate(args: argparse.Namespace) -> int:
+    if not args.out:
+        print("error  tokio-util/ and tokio-rustls/ are upstream's code now (docs/QA.md, S15): give a folder with --out", file=sys.stderr)
+        return 2
     repo = Path(args.repo).resolve() if args.repo else REPO_ROOT
     if args.out and not args.crate:
         print("error  --out needs --crate", file=sys.stderr)

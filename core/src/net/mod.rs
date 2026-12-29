@@ -62,6 +62,40 @@ macro_rules! stream_io {
 }
 use stream_io;
 
+/// The system's name of a socket that wraps one of the runtime's.
+macro_rules! system {
+    ($name:ident) => {
+        #[cfg(unix)]
+        impl<B: NetImpl> std::os::fd::AsFd for $name<B> {
+            fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
+                self.0.as_fd()
+            }
+        }
+
+        #[cfg(unix)]
+        impl<B: NetImpl> std::os::fd::AsRawFd for $name<B> {
+            fn as_raw_fd(&self) -> std::os::fd::RawFd {
+                std::os::fd::AsRawFd::as_raw_fd(&std::os::fd::AsFd::as_fd(self))
+            }
+        }
+
+        #[cfg(windows)]
+        impl<B: NetImpl> std::os::windows::io::AsSocket for $name<B> {
+            fn as_socket(&self) -> std::os::windows::io::BorrowedSocket<'_> {
+                self.0.as_socket()
+            }
+        }
+
+        #[cfg(windows)]
+        impl<B: NetImpl> std::os::windows::io::AsRawSocket for $name<B> {
+            fn as_raw_socket(&self) -> std::os::windows::io::RawSocket {
+                std::os::windows::io::AsRawSocket::as_raw_socket(&std::os::windows::io::AsSocket::as_socket(self))
+            }
+        }
+    };
+}
+use system;
+
 /// Std's own error for an empty list of addresses, which does not allocate.
 fn no_address() -> std::io::Error {
     match std::net::TcpStream::connect(&[] as &[std::net::SocketAddr]) {

@@ -6,6 +6,8 @@ mod error;
 #[cfg(feature = "rt")]
 mod join;
 #[cfg(feature = "rt")]
+mod join_set;
+#[cfg(feature = "rt")]
 mod spawn;
 #[cfg(feature = "rt")]
 #[rustfmt::skip]
@@ -16,6 +18,7 @@ pub use {
     coop::{consume_budget, unconstrained},
     error::JoinError,
     join::{AbortHandle, Id, JoinHandle},
+    join_set::JoinSet,
     spawn::{LocalSet, block_in_place, spawn, spawn_blocking, spawn_local, yield_now},
     task_local::LocalKey,
 };
@@ -27,12 +30,12 @@ pub mod futures {
 }
 
 /// The output of a task whose panic or cancellation is an error of the operation it did.
-#[cfg(any(feature = "net", feature = "fs"))]
+#[cfg(feature = "net")]
 pub(crate) fn output_of<T>(result: Result<std::io::Result<T>, crate::backend::TaskError>) -> std::io::Result<T> {
     result.unwrap_or_else(|error| Err(into_io(error)))
 }
 
-#[cfg(any(feature = "rt", feature = "net", feature = "fs"))]
+#[cfg(any(feature = "rt", feature = "net"))]
 fn into_io(error: crate::backend::TaskError) -> std::io::Error {
     use crate::backend::TaskError;
     std::io::Error::other(match error {

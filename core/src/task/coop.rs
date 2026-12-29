@@ -12,6 +12,7 @@ unsafe extern "Rust" {
     safe fn __adaptif_gatotkaca_tokio_shim_0_1_give_back();
     safe fn __adaptif_gatotkaca_tokio_shim_0_1_has_remaining() -> bool;
     safe fn __adaptif_gatotkaca_tokio_shim_0_1_without(poll: &mut dyn FnMut());
+    safe fn __adaptif_gatotkaca_tokio_shim_0_1_may_block() -> bool;
 }
 
 /// Makes a [`CoopImpl`](crate::backend::CoopImpl) the budget of the program. [`tokio!`](crate::tokio!) does it, too.
@@ -40,6 +41,11 @@ macro_rules! coop {
             #[unsafe(no_mangle)]
             extern "Rust" fn __adaptif_gatotkaca_tokio_shim_0_1_without(poll: &mut dyn FnMut()) {
                 <$backend as CoopImpl>::without(poll);
+            }
+
+            #[unsafe(no_mangle)]
+            extern "Rust" fn __adaptif_gatotkaca_tokio_shim_0_1_may_block() -> bool {
+                <$backend as CoopImpl>::may_block()
             }
         };
     };
@@ -80,6 +86,12 @@ pub(crate) fn poll_budget_available(cx: &mut Context<'_>) -> Poll<()> {
     if has_budget_remaining() { Poll::Ready(()) } else { __adaptif_gatotkaca_tokio_shim_0_1_poll_proceed(cx) }
 }
 
+/// Whether this thread may be blocked: it runs no tasks.
+#[cfg(feature = "sync")]
+pub(crate) fn may_block() -> bool {
+    __adaptif_gatotkaca_tokio_shim_0_1_may_block()
+}
+
 /// Whether the task has budget left. `true` outside a task.
 pub fn has_budget_remaining() -> bool {
     __adaptif_gatotkaca_tokio_shim_0_1_has_remaining()
@@ -94,6 +106,35 @@ pub(crate) fn with_unconstrained<R>(poll: impl FnOnce() -> R) -> R {
         }
     });
     result.unwrap_or_else(|| unreachable!("`CoopImpl::without` calls what it is given"))
+}
+
+#[cfg(feature = "sync")]
+pin_project_lite::pin_project! {
+    /// A future that takes one unit of the budget when it completes. From [`cooperative`].
+    #[derive(Debug)]
+    #[must_use = "futures do nothing unless polled"]
+    pub struct Coop<F> {
+        #[pin]
+        future: F,
+    }
+}
+
+#[cfg(feature = "sync")]
+impl<F: Future> Future for Coop<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let coop = std::task::ready!(poll_proceed(cx));
+        let output = std::task::ready!(self.project().future.poll(cx));
+        coop.made_progress();
+        Poll::Ready(output)
+    }
+}
+
+/// Lets `future` take part in the budget: it is not polled without one.
+#[cfg(feature = "sync")]
+pub fn cooperative<F: Future>(future: F) -> Coop<F> {
+    Coop { future }
 }
 
 /// A future polled without a budget. From [`unconstrained`].

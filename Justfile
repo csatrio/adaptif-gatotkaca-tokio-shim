@@ -10,6 +10,7 @@ export RUSTC_WRAPPER := `command -v sccache || true`
 export RUSTFLAGS := if os() == "macos" { "" } else if os_family() == "unix" { `command -v mold >/dev/null && echo "-C link-arg=-fuse-ld=mold" || true` } else { "" }
 
 # Every shell script in the repository, tracked or new: what `just fmt` formats.
+own_files := "tokio-rustls/src/source.rs tokio-rustls/tests/source.rs tokio-util/tests/backend.rs"
 shell_files := "git ls-files -z --cached --others --exclude-standard -- '*.sh'"
 
 # A recipe that builds for another target starts each command with `env -u RUSTFLAGS`: mold is the host's linker.
@@ -18,14 +19,15 @@ shell_files := "git ls-files -z --cached --others --exclude-standard -- '*.sh'"
 build:
     cargo build -q
 
-# Format everything: shell scripts, then Rust.
+# Format everything of ours: shell scripts, then Rust. Upstream's files keep upstream's format.
 fmt: fmt-shell
-    cargo fmt --all
+    cargo fmt -p adaptif-gatotkaca-tokio-shim
+    rustfmt {{ own_files }}
 
 # Format check and lint. Writes no source.
-check: check-shell check-vendor check-extract check-generated check-core
-    cargo fmt --all -- --check -l
-    cargo clippy -q --all-targets --message-format=short -- -D warnings
+check: check-shell check-vendor check-extract check-copies check-core check-util check-rustls
+    cargo fmt -p adaptif-gatotkaca-tokio-shim -- --check -l
+    rustfmt --check -l {{ own_files }}
 
 # Every test run is watched. A check comes once a minute and prints a NAG line. It kills the run after
 # `stall_checks` checks in a row with no new progress, and at a total ceiling however much progress there is.
@@ -127,8 +129,16 @@ test:
     #!/usr/bin/env bash
     set -euo pipefail
     {{ watch }}
-    cargo test -q --all-features --no-run
-    watch test {{ full_deadline }} 0 cargo test -q --all-features
+    # rustls takes no provider by itself if it has two, so tokio-rustls has a run for each, and one without any.
+    others=(-p adaptif-gatotkaca-tokio-shim -p tokio-util --all-features)
+    rustls=(-p tokio-rustls --no-default-features --features)
+    cargo test -q "${others[@]}" --no-run
+    watch test {{ full_deadline }} 1 cargo test -q "${others[@]}"
+    for provider in ring aws_lc_rs; do
+        cargo test -q "${rustls[@]}" "$provider,early-data,tls12,logging" --no-run
+        watch "test-rustls-$provider" {{ full_deadline }} 1 cargo test -q "${rustls[@]}" "$provider,early-data,tls12,logging"
+    done
+    watch test-rustls-none {{ full_deadline }} 1 cargo test -q "${rustls[@]}" ""
 
 # The tests a filter selects, watched: one big test while it is being written or debugged.
 test-watch *filter:
@@ -206,16 +216,32 @@ check-shell:
 check-vendor:
     python3 -I scripts/vendor.py check
 
-# `core/`: tokio's files in it are tokio's, and it is free of warnings with each of its features alone and with all.
+# Upstream's files are upstream's, but for the patched ones, which say so.
+check-copies:
+    python3 -I scripts/copies.py check
+
+# `core/` is free of warnings with each of its features alone and with all.
 # `syn` is 3 and no other in the whole workspace (docs/QA.md, S14).
 check-core:
-    python3 -I scripts/core.py check
     for features in "" fs io-util macros macros,rt net rt rt-multi-thread sync time; do \
         cargo clippy -q -p adaptif-gatotkaca-tokio-shim --features "$features" --message-format=short -- -D warnings; \
     done
     cargo clippy -q -p adaptif-gatotkaca-tokio-shim --all-features --all-targets --message-format=short -- -D warnings
     @syn="$(cargo tree --workspace --all-features --target all -e all --prefix none -f '{p}' | grep -E '^syn v' | cut -d' ' -f2 | sort -u)"; \
         [[ "$syn" == v3.* && "$syn" != *$'\n'* ]] || { echo "FAIL  syn is not 3 alone, but: ${syn:-none}"; exit 1; }
+
+# `tokio-util/` compiles with each of its features alone, on the real tokio.
+check-util:
+    for features in "" codec compat io io-util join-map net rt time full; do \
+        cargo clippy -q -p tokio-util --features "$features" --message-format=short -- -D warnings; \
+    done
+    cargo clippy -q -p tokio-util --features full --tests --message-format=short -- -D warnings
+
+# `tokio-rustls/` compiles with each crypto provider, and with none.
+check-rustls:
+    for features in "" ring aws_lc_rs ring,early-data ring,tls12,logging,brotli,zlib; do \
+        cargo clippy -q -p tokio-rustls --no-default-features --features "$features" --message-format=short -- -D warnings; \
+    done
 
 # Copy the pinned upstream source(s) into vendor/<crate>/ (all crates without an argument) and rewrite the manifests.
 vendor-sync crate="":
@@ -229,21 +255,9 @@ vendor-self-test:
 check-extract:
     python3 -I scripts/extract.py self-test
 
-# The generated shim crate sources under tokio-util/ and tokio-rustls/ match the extractor's output.
-check-generated:
-    python3 -I scripts/extract.py check-generated
-
-# Regenerate the shim crate sources under tokio-util/ and tokio-rustls/ from the vendored source.
-generate:
-    python3 -I scripts/extract.py generate
-
 # Report what the extractor would take from source files or directories.
 extract-report *paths:
     python3 -I scripts/extract.py report {{ paths }}
-
-# Regenerate the Overrideable files list in README.md from the vendored sources.
-overrideable-list:
-    python3 -I scripts/extract.py overrideable vendor/tokio-util/src vendor/tokio-rustls/src --readme README.md
 
 # The done gate: run before declaring work finished.
 verify: check test

@@ -1,23 +1,50 @@
 [package]
 name = "tokio-rustls"
-description = "A shim for tokio-rustls's ring feature"
-# The upstream release this shim matches, plus build metadata: requirements for "0.26" ignore the metadata.
-version = "0.26.6+shim.0"
+description = "tokio-rustls on whichever crate is named tokio, with rustls or another TLS library beneath"
+# Upstream's release, whose files these are but for the patches, plus build metadata: requirements for "0.26" ignore it.
+version = "0.26.6+shim.1"
 edition.workspace = true
+rust-version = "1.89"
 publish.workspace = true
-authors.workspace = true
+authors = ["tokio-rustls contributors", "PT Adaptif Sinergi Dinamis"]
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
 [lib]
-name = "tokio_rustls"
-path = "src/lib.rs"
+doctest = false
 
+# Upstream's, all of them, the default ones included: with a feature that is missing here cargo would take the crate of crates.io, and only warn.
+# Without `aws_lc_rs` and `ring` rustls has no crypto provider, and the application gives it one of its own (docs/QA.md, S16).
 [features]
-default = []
-# The target dependency feature set (docs/QA.md, S1).
-ring = []
+default = ["logging", "tls12", "aws_lc_rs"]
+aws_lc_rs = ["rustls/aws_lc_rs"]
+aws-lc-rs = ["aws_lc_rs"]
+brotli = ["rustls/brotli"]
+early-data = []
+fips = ["rustls/fips"]
+logging = ["rustls/logging"]
+ring = ["rustls/ring"]
+tls12 = ["rustls/tls12"]
+zlib = ["rustls/zlib"]
 
-[lints]
-workspace = true
+# `tokio` is the backend: the crate of that name that the application patches in, or the real one (docs/QA.md, S15).
+[dependencies]
+rustls = { version = "0.23.27", default-features = false, features = ["std"] }
+tokio.workspace = true
+
+# The tests connect both ends over pipes, with certificates made on the spot, which std cannot.
+[dev-dependencies]
+futures-util = "0.3.0"
+lazy_static = "1.1"
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
+tokio = { workspace = true, features = ["full"] }
+
+# The files are upstream's; `source.rs` turns the lints on for itself.
+[lints.rust]
+unsafe_code = "forbid"
+# Upstream's tests call what newer versions of rustls advise against.
+deprecated = "allow"
+
+[lints.clippy]
+all = { level = "allow", priority = -1 }

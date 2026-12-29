@@ -1,5 +1,7 @@
 //! Channels from many senders to one receiver.
 
+#![forbid(unsafe_code)]
+
 use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
@@ -104,6 +106,12 @@ impl<T> Chan<T> {
 
     fn is_closed(&self) -> bool {
         self.state.lock().closed
+    }
+
+    /// Only for a bounded channel.
+    fn room(&self) -> &Room {
+        let Some(room) = &self.room else { unreachable!("made with room by `channel`") };
+        room
     }
 
     /// The next value. `Err` says why there is none.
@@ -217,8 +225,7 @@ pub struct Sender<T>(Handle<T>);
 
 impl<T> Sender<T> {
     fn room(&self) -> &Room {
-        let Some(room) = &self.0.0.room else { unreachable!("made with room by `channel`") };
-        room
+        self.0.0.room()
     }
 
     /// Sends a value once there is room for it.
@@ -271,6 +278,23 @@ impl<T> Sender<T> {
     /// How many values fit now.
     pub fn capacity(&self) -> usize {
         self.room().free.available_permits()
+    }
+
+    /// How many values fit an empty channel.
+    pub fn max_capacity(&self) -> usize {
+        self.room().size
+    }
+}
+
+impl<T> Receiver<T> {
+    /// How many values fit now.
+    pub fn capacity(&self) -> usize {
+        self.0.room().free.available_permits()
+    }
+
+    /// How many values fit an empty channel.
+    pub fn max_capacity(&self) -> usize {
+        self.0.room().size
     }
 }
 
@@ -350,6 +374,22 @@ macro_rules! receiver {
             /// `Empty` if it may still come, `Disconnected` if not.
             pub fn try_recv(&mut self) -> Result<T, TryRecvError> {
                 self.0.try_recv()
+            }
+
+            /// How many values wait to be received.
+            pub fn len(&self) -> usize {
+                self.0.state.lock().queue.len()
+            }
+
+            /// Whether no value waits to be received.
+            pub fn is_empty(&self) -> bool {
+                self.len() == 0
+            }
+
+            /// Whether no more can be sent: it was closed, or all senders are gone.
+            pub fn is_closed(&self) -> bool {
+                let state = self.0.state.lock();
+                state.closed || state.senders == 0
             }
 
             /// Refuses new values. What was sent before can still be received.

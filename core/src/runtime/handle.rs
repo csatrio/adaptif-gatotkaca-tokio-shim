@@ -44,6 +44,16 @@ impl<B: HandleImpl> Handle<B> {
         EnterGuard { _guard: self.0.enter(), _handle: PhantomData }
     }
 
+    /// Blocks this thread until `future` completes.
+    ///
+    /// # Panics
+    ///
+    /// Panics on a worker of a runtime.
+    #[track_caller]
+    pub fn block_on<F: Future>(&self, future: F) -> F::Output {
+        self.0.block_on(future)
+    }
+
     /// Runs `future` as a task.
     pub fn spawn<F>(&self, future: F) -> JoinHandle<B, F::Output>
     where
@@ -60,6 +70,16 @@ impl<B: HandleImpl> Handle<B> {
         R: Send + 'static,
     {
         JoinHandle::new(self.0.spawn_blocking(func))
+    }
+
+    /// For `blocking!`.
+    #[doc(hidden)]
+    pub fn spawn_detached(&self, work: Box<dyn FnOnce() + Send>, mandatory: bool) {
+        if mandatory {
+            self.0.spawn_mandatory_blocking(work);
+        } else {
+            drop(self.0.spawn_blocking(work));
+        }
     }
 
     /// Where the runtime polls its tasks.

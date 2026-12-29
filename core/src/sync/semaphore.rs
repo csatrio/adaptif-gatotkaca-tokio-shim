@@ -1,5 +1,7 @@
 //! A number of permits, handed out in the order they are asked for.
 
+#![forbid(unsafe_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::pin::Pin;
@@ -70,7 +72,26 @@ impl Semaphore {
     #[track_caller]
     pub fn new(permits: usize) -> Self {
         assert!(permits <= Self::MAX_PERMITS, "a semaphore may not have more than MAX_PERMITS permits ({})", Self::MAX_PERMITS);
-        Self(Mutex::new(State { permits, closed: false, next_id: 0, waiting: BTreeMap::new(), granted: BTreeSet::new() }))
+        Self::with(permits, false)
+    }
+
+    /// As [`new`](Self::new), for a `static`.
+    #[track_caller]
+    pub const fn const_new(permits: usize) -> Self {
+        assert!(permits <= Self::MAX_PERMITS, "a semaphore may not have more than MAX_PERMITS permits");
+        Self::with(permits, false)
+    }
+
+    pub(super) fn new_closed() -> Self {
+        Self::const_new_closed()
+    }
+
+    pub(super) const fn const_new_closed() -> Self {
+        Self::with(0, true)
+    }
+
+    const fn with(permits: usize, closed: bool) -> Self {
+        Self(Mutex::new(State { permits, closed, next_id: 0, waiting: BTreeMap::new(), granted: BTreeSet::new() }))
     }
 
     /// Permits that can be had now.
@@ -96,6 +117,14 @@ impl Semaphore {
         wake_all(wakers);
     }
 
+    /// Takes up to `n` permits away for good, and tells how many it took.
+    pub fn forget_permits(&self, n: usize) -> usize {
+        let mut state = self.0.lock();
+        let taken = n.min(state.free());
+        state.permits -= taken;
+        taken
+    }
+
     /// Refuses every request from now on, those that wait included.
     pub fn close(&self) {
         let mut state = self.0.lock();
@@ -108,6 +137,44 @@ impl Semaphore {
     /// Whether [`close`](Self::close) was called.
     pub fn is_closed(&self) -> bool {
         self.0.lock().closed
+    }
+
+    /// Waits for one permit.
+    ///
+    /// # Errors
+    ///
+    /// If the semaphore is closed.
+    pub async fn acquire(&self) -> Result<SemaphorePermit<'_>, AcquireError> {
+        self.acquire_many(1).await
+    }
+
+    /// Waits for `n` permits at once.
+    ///
+    /// # Errors
+    ///
+    /// If the semaphore is closed.
+    pub async fn acquire_many(&self, n: u32) -> Result<SemaphorePermit<'_>, AcquireError> {
+        self.take(n as usize).await?;
+        Ok(SemaphorePermit { semaphore: self, permits: n as usize })
+    }
+
+    /// Takes one permit if it can be had now.
+    ///
+    /// # Errors
+    ///
+    /// If the semaphore is closed or has none.
+    pub fn try_acquire(&self) -> Result<SemaphorePermit<'_>, TryAcquireError> {
+        self.try_acquire_many(1)
+    }
+
+    /// Takes `n` permits if they can be had now.
+    ///
+    /// # Errors
+    ///
+    /// If the semaphore is closed or has too few.
+    pub fn try_acquire_many(&self, n: u32) -> Result<SemaphorePermit<'_>, TryAcquireError> {
+        self.try_take(n as usize)?;
+        Ok(SemaphorePermit { semaphore: self, permits: n as usize })
     }
 
     /// Waits for one permit.
@@ -170,7 +237,7 @@ impl fmt::Debug for Semaphore {
 }
 
 /// Takes permits. Dropped after it was granted them and before it knew, it gives them back.
-pub(super) struct Take<'a> {
+pub(crate) struct Take<'a> {
     semaphore: &'a Semaphore,
     wants: usize,
     place: Place,
@@ -179,6 +246,8 @@ pub(super) struct Take<'a> {
 enum Place {
     New,
     Waiting(u64),
+    /// It has the permits, and had no budget to say so.
+    Taken,
     Done,
 }
 
@@ -187,36 +256,46 @@ impl Future for Take<'_> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        let coop = ready!(poll_proceed(cx));
-        let mut state = this.semaphore.0.lock();
-        let result = match this.place {
-            Place::Waiting(id) if state.granted.remove(&id) => Ok(()),
-            _ if state.closed => Err(AcquireError(())),
-            Place::Waiting(id) => {
-                let old = state.waiting.insert(id, Waiter { wants: this.wants, waker: cx.waker().clone() });
-                drop(state);
-                drop(old);
-                return Poll::Pending;
+        if !matches!(this.place, Place::Taken) {
+            let mut state = this.semaphore.0.lock();
+            match this.place {
+                Place::Waiting(id) if state.granted.remove(&id) => {}
+                _ if state.closed => {
+                    this.place = Place::Done;
+                    return Poll::Ready(Err(AcquireError(())));
+                }
+                Place::Waiting(id) => {
+                    let old = state.waiting.insert(id, Waiter { wants: this.wants, waker: cx.waker().clone() });
+                    drop(state);
+                    drop(old);
+                    return Poll::Pending;
+                }
+                Place::New if state.try_take(this.wants).is_ok() => {}
+                Place::New => {
+                    state.next_id += 1;
+                    let id = state.next_id;
+                    state.waiting.insert(id, Waiter { wants: this.wants, waker: cx.waker().clone() });
+                    this.place = Place::Waiting(id);
+                    return Poll::Pending;
+                }
+                Place::Taken | Place::Done => panic!("polled after completion"),
             }
-            Place::New if state.try_take(this.wants).is_ok() => Ok(()),
-            Place::New => {
-                state.next_id += 1;
-                let id = state.next_id;
-                state.waiting.insert(id, Waiter { wants: this.wants, waker: cx.waker().clone() });
-                this.place = Place::Waiting(id);
-                return Poll::Pending;
-            }
-            Place::Done => panic!("polled after completion"),
-        };
+            this.place = Place::Taken;
+        }
+        // Only now: without a budget it has taken its place in the queue all the same, and nobody overtakes it.
+        ready!(poll_proceed(cx)).made_progress();
         this.place = Place::Done;
-        coop.made_progress();
-        Poll::Ready(result)
+        Poll::Ready(Ok(()))
     }
 }
 
 impl Drop for Take<'_> {
     fn drop(&mut self) {
-        let Place::Waiting(id) = self.place else { return };
+        let id = match self.place {
+            Place::Waiting(id) => id,
+            Place::Taken => return self.semaphore.add_permits(self.wants),
+            Place::New | Place::Done => return,
+        };
         let mut state = self.semaphore.0.lock();
         if state.granted.remove(&id) {
             state.permits += self.wants;
@@ -231,31 +310,77 @@ impl Drop for Take<'_> {
     }
 }
 
-/// Permits of a semaphore, given back when dropped.
-#[must_use]
-#[derive(Debug)]
-pub struct OwnedSemaphorePermit {
-    semaphore: Arc<Semaphore>,
-    permits: usize,
+/// Both kinds of permits have the same calls.
+macro_rules! permit {
+    ($(#[$doc:meta])* $name:ident $(<$life:lifetime>)?, $semaphore:ty) => {
+        $(#[$doc])*
+        #[must_use]
+        #[derive(Debug)]
+        pub struct $name $(<$life>)? {
+            semaphore: $semaphore,
+            permits: usize,
+        }
+
+        impl $(<$life>)? $name $(<$life>)? {
+            /// Never gives the permits back.
+            pub fn forget(mut self) {
+                self.permits = 0;
+            }
+
+            /// Takes the permits of `other` over.
+            ///
+            /// # Panics
+            ///
+            /// Panics if they are of another semaphore.
+            #[track_caller]
+            pub fn merge(&mut self, mut other: Self) {
+                assert!(std::ptr::eq(&raw const *self.semaphore, &raw const *other.semaphore), "merging permits from different semaphore instances");
+                self.permits += std::mem::take(&mut other.permits);
+            }
+
+            /// Gives `n` of its permits to a new one, `None` if it has fewer.
+            pub fn split(&mut self, n: usize) -> Option<Self> {
+                self.permits = self.permits.checked_sub(n)?;
+                Some(Self { semaphore: self.semaphore.clone(), permits: n })
+            }
+
+            /// How many permits it holds.
+            pub fn num_permits(&self) -> usize {
+                self.permits
+            }
+        }
+
+        impl $(<$life>)? Drop for $name $(<$life>)? {
+            fn drop(&mut self) {
+                if self.permits > 0 {
+                    self.semaphore.add_permits(self.permits);
+                }
+            }
+        }
+    };
+}
+permit!(
+    /// Permits of a semaphore, given back when dropped.
+    SemaphorePermit<'a>,
+    &'a Semaphore
+);
+permit!(
+    /// Permits of a semaphore, given back when dropped.
+    OwnedSemaphorePermit,
+    Arc<Semaphore>
+);
+
+impl<'a> SemaphorePermit<'a> {
+    /// The semaphore they are of.
+    pub fn semaphore(&self) -> &'a Semaphore {
+        self.semaphore
+    }
 }
 
 impl OwnedSemaphorePermit {
-    /// Never gives the permits back.
-    pub fn forget(mut self) {
-        self.permits = 0;
-    }
-
-    /// How many permits it holds.
-    pub fn num_permits(&self) -> usize {
-        self.permits
-    }
-}
-
-impl Drop for OwnedSemaphorePermit {
-    fn drop(&mut self) {
-        if self.permits > 0 {
-            self.semaphore.add_permits(self.permits);
-        }
+    /// The semaphore they are of.
+    pub fn semaphore(&self) -> &Arc<Semaphore> {
+        &self.semaphore
     }
 }
 

@@ -6,27 +6,30 @@
 //! ```ignore
 //! #[derive(Clone, Debug)]
 //! pub struct Backend(my_runtime::Handle);
-//! // impl CoopImpl, HandleImpl, TimeImpl, NetImpl and FsImpl for Backend
+//! // impl CoopImpl, HandleImpl, TimeImpl and NetImpl for Backend
 //! adaptif_gatotkaca_tokio_shim::tokio!(crate::Backend);
 //! ```
 //!
 //! This crate knows no runtime, so nothing goes round in a circle: `tokio` depends on it and on the runtime, and neither of those on anything
 //! named tokio. Calls are dispatched statically, and no socket or timer is boxed for it.
 //!
-//! What is not here is an error of the compiler, not a surprise at run time. Files that are copies of tokio's are listed in `scripts/core.py`.
+//! What is not here is an error of the compiler, not a surprise at run time. Files that are copies of tokio's are listed in `scripts/copies.py`.
 
 #[macro_use]
 #[doc(hidden)]
 pub mod macros;
 mod bind;
-#[cfg(feature = "macros")]
+#[cfg(any(feature = "macros", feature = "sync"))]
 mod future;
 mod loom;
 mod trace;
 mod util;
 
 pub mod backend;
-#[cfg(feature = "fs")]
+// tokio's unit tests of its files want mocks, which are not here.
+#[cfg(all(feature = "fs", not(test)))]
+mod blocking;
+#[cfg(all(feature = "fs", not(test)))]
 pub mod fs;
 pub mod io;
 #[cfg(feature = "net")]
@@ -38,6 +41,9 @@ pub mod sync;
 pub mod task;
 #[cfg(feature = "time")]
 pub mod time;
+
+#[cfg(all(feature = "fs", windows))]
+pub(crate) use std::os;
 
 /// `select!` looks for these two here.
 #[cfg(feature = "macros")]
@@ -78,6 +84,10 @@ mod no_budget {
 
         fn without(poll: &mut dyn FnMut()) {
             poll();
+        }
+
+        fn may_block() -> bool {
+            true
         }
     }
 

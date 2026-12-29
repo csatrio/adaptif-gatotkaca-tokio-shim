@@ -8,7 +8,7 @@ use std::task::{Context, Poll, ready};
 use super::addr::{ToSocketAddrs, resolve};
 use super::no_address;
 use crate::backend::{Direction, NetImpl, UdpSocketImpl};
-use crate::io::Interest;
+use crate::io::{Interest, ReadBuf};
 use crate::task::coop::poll_proceed;
 
 /// A UDP socket.
@@ -36,6 +36,22 @@ impl Flag {
 }
 
 impl<B: NetImpl> UdpSocket<B> {
+    /// A socket at the first address that can be had.
+    ///
+    /// # Errors
+    ///
+    /// The error of the last address, `InvalidInput` if there is none.
+    pub async fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<Self> {
+        let mut last = None;
+        for addr in resolve::<B, _>(&addr).await? {
+            match std::net::UdpSocket::bind(addr) {
+                Ok(socket) => return Self::from_std(socket),
+                Err(error) => last = Some(error),
+            }
+        }
+        Err(last.unwrap_or_else(no_address))
+    }
+
     /// Takes over a socket of std's.
     ///
     /// # Errors
@@ -77,7 +93,7 @@ impl<B: NetImpl> UdpSocket<B> {
     /// The error of the last address, `InvalidInput` if there is none.
     pub async fn connect<A: ToSocketAddrs>(&self, addr: A) -> io::Result<()> {
         let mut last = None;
-        for addr in resolve::<B>(&addr).await? {
+        for addr in resolve::<B, _>(&addr).await? {
             match self.socket.get_ref().connect(addr) {
                 Ok(()) => return Ok(()),
                 Err(error) => last = Some(error),
@@ -101,7 +117,7 @@ impl<B: NetImpl> UdpSocket<B> {
     ///
     /// The system's error, `InvalidInput` without an address.
     pub async fn send_to<A: ToSocketAddrs>(&self, buf: &[u8], target: A) -> io::Result<usize> {
-        let Some(target) = resolve::<B>(&target).await?.into_iter().next() else {
+        let Some(target) = resolve::<B, _>(&target).await?.into_iter().next() else {
             return Err(no_address());
         };
         self.wait_for(Interest::WRITABLE, |socket| socket.send_to(buf, target)).await
@@ -143,6 +159,44 @@ impl<B: NetImpl> UdpSocket<B> {
     #[cfg(feature = "io-util")]
     pub async fn recv_buf_from<T: bytes::BufMut>(&self, buf: &mut T) -> io::Result<(usize, SocketAddr)> {
         self.wait_for(Interest::READABLE, |socket| B::UdpSocket::recv_buf_from(socket, buf)).await
+    }
+
+    /// Receives a datagram into the free part of `buf`, and tells who sent it. What does not fit is lost. Only the task that polled last is woken.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn poll_recv_from(&self, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<SocketAddr>> {
+        let coop = ready!(poll_proceed(cx));
+        loop {
+            match self.clearing(Interest::READABLE, self.socket.get_ref().recv_from(buf.initialize_unfilled())) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => ready!(self.socket.poll_readable(cx))?,
+                result => {
+                    coop.made_progress();
+                    let (count, sender) = result?;
+                    buf.advance(count);
+                    return Poll::Ready(Ok(sender));
+                }
+            }
+        }
+    }
+
+    /// Sends a datagram to `target`. Only the task that polled last is woken.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn poll_send_to(&self, cx: &mut Context<'_>, buf: &[u8], target: SocketAddr) -> Poll<io::Result<usize>> {
+        let coop = ready!(poll_proceed(cx));
+        loop {
+            match self.clearing(Interest::WRITABLE, self.socket.get_ref().send_to(buf, target)) {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => ready!(self.socket.poll_writable(cx))?,
+                result => {
+                    coop.made_progress();
+                    return Poll::Ready(result);
+                }
+            }
+        }
     }
 
     /// Waits until the socket may be written to.

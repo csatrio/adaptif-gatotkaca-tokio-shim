@@ -1,5 +1,7 @@
 //! A channel for one value.
 
+#![forbid(unsafe_code)]
+
 use std::fmt;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -99,6 +101,16 @@ impl<T> Receiver<T> {
         if let Some(shared) = &self.shared {
             close(shared);
         }
+    }
+
+    /// Whether there is no value, now or for good.
+    pub fn is_empty(&self) -> bool {
+        self.shared.as_ref().is_none_or(|shared| shared.lock().value.is_none())
+    }
+
+    /// Whether it has completed, and must not be polled again.
+    pub fn is_terminated(&self) -> bool {
+        self.shared.is_none()
     }
 
     /// Takes the value if it is there.

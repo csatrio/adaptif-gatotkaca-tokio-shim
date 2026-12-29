@@ -11,10 +11,20 @@ mod async_read;
 mod async_seek;
 #[rustfmt::skip]
 mod async_write;
+#[cfg(all(feature = "fs", not(test)))]
+#[allow(dead_code, reason = "only the buffer is used")]
+#[rustfmt::skip]
+pub(crate) mod blocking;
 #[cfg(feature = "net")]
 mod interest;
 #[rustfmt::skip]
 mod read_buf;
+
+/// What `blocking.rs` runs on.
+#[cfg(all(feature = "fs", not(test)))]
+mod sys {
+    pub(super) use crate::blocking::{JoinHandle as Blocking, spawn_blocking as run, spawn_mandatory_blocking};
+}
 
 pub use async_buf_read::AsyncBufRead;
 pub use async_read::AsyncRead;

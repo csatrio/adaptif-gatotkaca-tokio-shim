@@ -75,3 +75,25 @@ fn an_operation_that_waits_gives_its_unit_back() {
     assert!(poll_once(semaphore.acquire_owned()).is_pending());
     assert_eq!(LEFT.get(), Some(5));
 }
+
+#[test]
+fn who_has_no_budget_left_keeps_its_place_in_the_queue() {
+    let semaphore = Arc::new(Semaphore::new(1));
+    LEFT.set(Some(0));
+    // It has the permit, and cannot be told.
+    let mut first = Box::pin(semaphore.acquire());
+    assert!(poll_once(first.as_mut()).is_pending());
+    LEFT.set(None);
+    assert!(semaphore.try_acquire().is_err());
+    let mut second = Box::pin(semaphore.acquire());
+    assert!(poll_once(second.as_mut()).is_pending());
+    assert!(matches!(poll_once(first.as_mut()), Poll::Ready(Ok(_))), "and the permit goes back at once");
+    assert!(poll_once(second.as_mut()).is_ready());
+    // Given up while it holds one.
+    LEFT.set(Some(0));
+    let mut third = Box::pin(semaphore.acquire());
+    assert!(poll_once(third.as_mut()).is_pending());
+    LEFT.set(None);
+    drop(third);
+    assert_eq!(semaphore.available_permits(), 1);
+}

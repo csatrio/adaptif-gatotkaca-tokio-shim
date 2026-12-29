@@ -48,6 +48,11 @@ impl<B: HandleImpl, T> JoinHandle<B, T> {
     pub fn id(&self) -> Id {
         Id(self.0.id())
     }
+
+    /// Polls the task without taking from the budget.
+    pub(super) fn poll_free(&mut self, cx: &mut Context<'_>) -> Poll<Result<T, JoinError>> {
+        Pin::new(&mut self.0).poll(cx).map_err(|error| JoinError::new(self.id(), error))
+    }
 }
 
 impl<B: HandleImpl, T> Future for JoinHandle<B, T> {
@@ -55,9 +60,9 @@ impl<B: HandleImpl, T> Future for JoinHandle<B, T> {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let coop = ready!(poll_proceed(cx));
-        let output = ready!(Pin::new(&mut self.0).poll(cx));
+        let output = ready!(self.poll_free(cx));
         coop.made_progress();
-        Poll::Ready(output.map_err(|error| JoinError::new(self.id(), error)))
+        Poll::Ready(output)
     }
 }
 

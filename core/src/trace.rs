@@ -8,3 +8,6 @@ use std::task::{Context, Poll};
 pub(crate) fn trace_leaf(_: &mut Context<'_>) -> Poll<()> {
     Poll::Ready(())
 }
+
+#[allow(clippy::unused_async, reason = "tokio's signature")]
+pub(crate) async fn async_trace_leaf() {}

@@ -1,5 +1,7 @@
 //! Wakes tasks, without a value.
 
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};

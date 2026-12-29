@@ -84,13 +84,17 @@ impl<T: Sealed + ?Sized> Sealed for &T {
 ///
 /// The error of the lookup.
 pub async fn lookup_host<B: HandleImpl, T: ToSocketAddrs>(host: T) -> io::Result<impl Iterator<Item = SocketAddr>> {
-    resolve::<B>(&host).await.map(Vec::into_iter)
+    resolve::<B, _>(&host).await.map(Vec::into_iter)
 }
 
-pub(super) async fn resolve<B: HandleImpl>(host: &impl ToSocketAddrs) -> io::Result<Vec<SocketAddr>> {
+/// The future does not borrow `host`, which may not be `Sync`.
+pub(super) fn resolve<B: HandleImpl, T: ToSocketAddrs + ?Sized>(host: &T) -> impl Future<Output = io::Result<Vec<SocketAddr>>> + use<B, T> {
+    looked_up::<B>(host.lookup())
+}
+
+async fn looked_up<B: HandleImpl>(lookup: Lookup) -> io::Result<Vec<SocketAddr>> {
     use std::net::ToSocketAddrs;
 
-    let lookup = host.lookup();
     if let Lookup::Known(addrs) = lookup {
         return Ok(addrs);
     }

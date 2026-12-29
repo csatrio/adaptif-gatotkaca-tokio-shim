@@ -35,6 +35,16 @@ impl<B: HandleImpl> Builder<B> {
         self
     }
 
+    /// Does nothing: there always is I/O.
+    pub fn enable_io(&mut self) -> &mut Self {
+        self
+    }
+
+    /// Does nothing: there always are timers.
+    pub fn enable_time(&mut self) -> &mut Self {
+        self
+    }
+
     /// How many threads poll tasks. Without effect on a current-thread runtime.
     ///
     /// # Panics

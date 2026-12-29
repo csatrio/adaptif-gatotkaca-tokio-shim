@@ -21,11 +21,13 @@ macro_rules! tokio {
             select, try_join,
         };
 
-        /// Files, for reading.
+        #[cfg(feature = "fs")]
+        $crate::blocking!($backend);
+
+        /// Files.
         #[cfg(feature = "fs")]
         pub mod fs {
-            /// An open file.
-            pub type File = $crate::fs::File<$backend>;
+            pub use $crate::fs::*;
         }
 
         /// Traits, helpers and types for asynchronous I/O.
@@ -110,6 +112,8 @@ macro_rules! tokio {
         pub mod task {
             /// The cooperative budget of a task.
             pub mod coop {
+                #[cfg(feature = "sync")]
+                pub use $crate::task::coop::{Coop, cooperative};
                 pub use $crate::task::coop::{RestoreOnPending, has_budget_remaining, poll_proceed};
                 #[cfg(feature = "rt")]
                 pub use $crate::task::coop::{Unconstrained, consume_budget, unconstrained};
@@ -124,6 +128,9 @@ macro_rules! tokio {
             /// Cancels a task.
             #[cfg(feature = "rt")]
             pub type AbortHandle = $crate::task::AbortHandle<$backend>;
+            /// Tasks that are awaited together.
+            #[cfg(feature = "rt")]
+            pub type JoinSet<T> = $crate::task::JoinSet<$backend, T>;
             /// tokio's set of local tasks, which has no value here.
             #[cfg(feature = "rt")]
             pub type LocalSet = $crate::task::LocalSet<$backend>;

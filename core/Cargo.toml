@@ -21,27 +21,27 @@ doctest = false
 # By tokio's names: `tokio!` writes modules by the features of the crate that calls it, which passes them on to these.
 [features]
 default = []
-fs = []
+fs = ["rt", "sync"]
 io-util = ["dep:bytes", "dep:pin-project-lite"]
 macros = ["dep:pin-project-lite", "dep:tokio-macros"]
 net = []
 rt = ["dep:pin-project-lite"]
 rt-multi-thread = ["rt"]
-sync = []
+sync = ["dep:pin-project-lite"]
 time = ["dep:pin-project-lite"]
 
 # The first two are in tokio's own public API or files: `AsyncReadExt::read_buf` takes a `bytes::BufMut` (docs/QA.md, S10).
 # The third is what tokio itself takes `#[main]`, `#[test]` and two helpers of `select!` from (S14). It brings `syn`, and does not depend on tokio.
 [dependencies]
-bytes = { version = "1.12.2", optional = true }
-pin-project-lite = { version = "0.2.19", optional = true }
+bytes = { workspace = true, optional = true }
+pin-project-lite = { workspace = true, optional = true }
 tokio-macros = { version = "~2.7.2", optional = true }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 # In tokio's files.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)', 'cfg(docsrs)', 'cfg(loom)', 'cfg(feature, values("test-util", "tracing", "taskdump", "process", "io-std", "signal"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)', 'cfg(docsrs)', 'cfg(loom)', 'cfg(fuzzing)', 'cfg(feature, values("test-util", "tracing", "taskdump", "process", "io-std", "signal", "io-uring", "full"))'] }
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"

@@ -5,17 +5,24 @@ use std::io;
 use std::marker::PhantomData;
 use std::net::SocketAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
 
 use super::addr::{ToSocketAddrs, resolve};
 use super::no_address;
 #[cfg(any(unix, windows))]
 use crate::backend::TcpOption;
 use crate::backend::{NetImpl, TcpListenerImpl, TcpStreamImpl};
+use crate::task::coop::poll_proceed;
+
+/// How many connections may wait to be accepted, as in tokio.
+const BACKLOG: u32 = 1024;
 
 /// A TCP connection.
 pub struct TcpStream<B: NetImpl>(B::TcpStream);
 
 super::stream_io!(TcpStream);
+super::system!(TcpStream);
+super::system!(TcpListener);
 
 impl<B: NetImpl> TcpStream<B> {
     /// Connects to the first address that answers.
@@ -24,7 +31,7 @@ impl<B: NetImpl> TcpStream<B> {
     ///
     /// The error of the last address, `InvalidInput` if there is none.
     pub async fn connect<A: ToSocketAddrs>(addr: A) -> io::Result<Self> {
-        let addrs = resolve::<B>(&addr).await?;
+        let addrs = resolve::<B, _>(&addr).await?;
         let handle = crate::current::<B>();
         let mut last = None;
         for addr in addrs {
@@ -107,6 +114,24 @@ impl<B: NetImpl> fmt::Debug for TcpStream<B> {
 pub struct TcpListener<B: NetImpl>(B::TcpListener);
 
 impl<B: NetImpl> TcpListener<B> {
+    /// Listens on the first address that can be had, on unix with `SO_REUSEADDR`.
+    ///
+    /// # Errors
+    ///
+    /// The error of the last address, `InvalidInput` if there is none.
+    pub async fn bind<A: ToSocketAddrs>(addr: A) -> io::Result<Self> {
+        let addrs = resolve::<B, _>(&addr).await?;
+        let handle = crate::current::<B>();
+        let mut last = None;
+        for addr in addrs {
+            match handle.listen_tcp(addr, false, BACKLOG) {
+                Ok(listener) => return Ok(Self(listener)),
+                Err(error) => last = Some(error),
+            }
+        }
+        Err(last.unwrap_or_else(no_address))
+    }
+
     /// The next connection.
     ///
     /// # Errors
@@ -114,6 +139,19 @@ impl<B: NetImpl> TcpListener<B> {
     /// The system's error.
     pub async fn accept(&self) -> io::Result<(TcpStream<B>, SocketAddr)> {
         self.0.accept().await.map(|(stream, peer)| (TcpStream(stream), peer))
+    }
+
+    /// As [`accept`](Self::accept), for code that polls: only the task that polled last is woken.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn poll_accept(&self, cx: &mut Context<'_>) -> Poll<io::Result<(TcpStream<B>, SocketAddr)>> {
+        let coop = ready!(poll_proceed(cx));
+        let result = ready!(self.0.poll_accept(cx));
+        coop.made_progress();
+        let (stream, peer) = result?;
+        Poll::Ready(Ok((TcpStream(stream), peer)))
     }
 
     /// The address it listens on.
@@ -124,13 +162,32 @@ impl<B: NetImpl> TcpListener<B> {
     pub fn local_addr(&self) -> io::Result<SocketAddr> {
         self.0.local_addr()
     }
+
+    /// How many hops its packets may take.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn ttl(&self) -> io::Result<u32> {
+        self.0.ttl()
+    }
+
+    /// Sets how many hops its packets may take.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn set_ttl(&self, ttl: u32) -> io::Result<()> {
+        self.0.set_ttl(ttl)
+    }
 }
 
 /// A socket that is neither listening nor connected yet.
 ///
 /// std has no such thing, so one from [`new_v4`](Self::new_v4) collects its options, and [`listen`](Self::listen) opens, binds and listens:
-/// an address that is taken is an error there, where tokio's is one of [`bind`](Self::bind). One that the caller opened, from
-/// [`from_std_stream`](Self::from_std_stream), can only be given options and connected.
+/// an address that is taken is an error there, where tokio's is one of [`bind`](Self::bind). Without an address it can be
+/// [connected](Self::connect). One that the caller opened, from [`from_std_stream`](Self::from_std_stream), can only be given options and
+/// connected.
 #[derive(Debug)]
 pub struct TcpSocket<B>(Kind, PhantomData<fn() -> B>);
 
@@ -149,6 +206,7 @@ struct Options {
     addr: Option<SocketAddr>,
     reuse_addr: bool,
     reuse_port: bool,
+    nodelay: bool,
 }
 
 fn unsupported<T>(why: &'static str) -> io::Result<T> {
@@ -257,15 +315,43 @@ impl<B: NetImpl> TcpSocket<B> {
         Ok(())
     }
 
-    /// Connects a socket that the caller opened.
+    /// Whether to send small writes at once.
     ///
     /// # Errors
     ///
-    /// The system's error. `Unsupported` for a socket that the caller did not open: use [`TcpStream::connect`].
+    /// The system's error.
+    pub fn set_nodelay(&self, nodelay: bool) -> io::Result<()> {
+        match &self.0 {
+            Kind::New { options, .. } => lock(options).nodelay = nodelay,
+            #[cfg(any(unix, windows))]
+            Kind::Opened(socket) => socket.set_nodelay(nodelay)?,
+        }
+        Ok(())
+    }
+
+    /// Connects to `addr`.
+    ///
+    /// # Errors
+    ///
+    /// The system's error. `Unsupported` for one from [`new_v4`](Self::new_v4) or [`new_v6`](Self::new_v6) with an address of its own: open it
+    /// yourself then, and use [`from_std_stream`](Self::from_std_stream).
     #[cfg(any(unix, windows))]
     pub async fn connect(self, addr: SocketAddr) -> io::Result<TcpStream<B>> {
         match self.0 {
-            Kind::New { .. } => unsupported("only a socket from `from_std_stream` can be connected: use `TcpStream::connect`"),
+            Kind::New { v4, options } => {
+                let Options { addr: local, reuse_addr, reuse_port, nodelay } = *lock(&options);
+                if local.is_some() || reuse_port {
+                    return unsupported("a socket with an address of its own can only listen: open and bind it, and use `from_std_stream`");
+                }
+                let socket = B::open_tcp(v4)?;
+                if reuse_addr {
+                    B::set_tcp_option(&socket, TcpOption::ReuseAddress(true))?;
+                }
+                if nodelay {
+                    socket.set_nodelay(true)?;
+                }
+                crate::current::<B>().connect_tcp_socket(socket, addr).await.map(TcpStream)
+            }
             Kind::Opened(socket) => crate::current::<B>().connect_tcp_socket(socket, addr).await.map(TcpStream),
         }
     }
@@ -277,7 +363,7 @@ impl<B: NetImpl> TcpSocket<B> {
     /// The system's error. `Unsupported` for a socket that the caller opened, without an address, or on unix without
     /// [`set_reuseaddr`](Self::set_reuseaddr): the listeners here always have it there, as std's.
     pub fn listen(self, backlog: u32) -> io::Result<TcpListener<B>> {
-        let Options { addr, reuse_addr, reuse_port } = match &self.0 {
+        let Options { addr, reuse_addr, reuse_port, .. } = match &self.0 {
             Kind::New { options, .. } => *lock(options),
             #[cfg(any(unix, windows))]
             Kind::Opened(_) => return unsupported(OPENED),

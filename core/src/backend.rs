@@ -29,6 +29,9 @@ pub trait CoopImpl {
 
     /// Calls `poll` once, without a budget.
     fn without(poll: &mut dyn FnMut());
+
+    /// Whether this thread may be blocked: `false` where it would keep tasks from running.
+    fn may_block() -> bool;
 }
 
 /// The settings of a runtime.
@@ -82,6 +85,9 @@ pub trait HandleImpl: CoopImpl + Clone + Debug + Send + Sync + Unpin + 'static {
     /// Makes this the runtime of the thread until the guard is dropped.
     fn enter(&self) -> Self::EnterGuard;
 
+    /// Blocks this thread until `future` completes. It panics on a thread that may not be blocked.
+    fn block_on<F: Future>(&self, future: F) -> F::Output;
+
     /// Runs `future` as a task.
     fn spawn<F>(&self, future: F) -> Self::JoinHandle<F::Output>
     where
@@ -99,6 +105,9 @@ pub trait HandleImpl: CoopImpl + Clone + Debug + Send + Sync + Unpin + 'static {
     where
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static;
+
+    /// As [`spawn_blocking`](Self::spawn_blocking), for work that nobody awaits. It runs also if the runtime ends before it began.
+    fn spawn_mandatory_blocking(&self, work: impl FnOnce() + Send + 'static);
 
     /// Runs `work`, which may block, on this thread. Another one runs the other tasks meanwhile. Not called on a worker of a current-thread
     /// runtime.
@@ -189,17 +198,6 @@ pub trait SleepImpl: Future<Output = ()> + Unpin {
     fn reset(&mut self, deadline: Instant);
 }
 
-/// Files.
-#[cfg(feature = "fs")]
-pub trait FsImpl: HandleImpl {
-    /// Appends up to `limit` bytes of `file` to `buf`, which has room for them, with one read. `Interrupted` is tried again by the caller.
-    ///
-    /// # Errors
-    ///
-    /// The system's error.
-    fn read_spare(file: &std::fs::File, buf: &mut Vec<u8>, limit: usize) -> io::Result<usize>;
-}
-
 #[cfg(feature = "net")]
 pub use net::*;
 
@@ -240,7 +238,14 @@ mod net {
         /// Connects to `addr`.
         fn connect_tcp(&self, addr: SocketAddr) -> impl Future<Output = io::Result<Self::TcpStream>> + Send;
 
-        /// Connects a socket that the caller opened.
+        /// Opens a socket for IPv4, or else for IPv6, which is neither bound nor connected.
+        ///
+        /// # Errors
+        ///
+        /// The system's error.
+        fn open_tcp(v4: bool) -> io::Result<std::net::TcpStream>;
+
+        /// Connects a socket that the caller opened, or one from [`open_tcp`](Self::open_tcp).
         fn connect_tcp_socket(
             &self,
             socket: std::net::TcpStream,
@@ -296,9 +301,21 @@ mod net {
         fn unix_listener_from_std(&self, listener: std::os::unix::net::UnixListener) -> io::Result<Self::UnixListener>;
     }
 
+    /// What gives the system's name of a socket away: std's `AsFd`, and `AsSocket` on Windows.
+    #[cfg(unix)]
+    pub trait System: std::os::fd::AsFd {}
+    #[cfg(unix)]
+    impl<T: std::os::fd::AsFd> System for T {}
+
+    /// What gives the system's name of a socket away: std's `AsSocket`, and `AsFd` on unix.
+    #[cfg(windows)]
+    pub trait System: std::os::windows::io::AsSocket {}
+    #[cfg(windows)]
+    impl<T: std::os::windows::io::AsSocket> System for T {}
+
     /// A TCP connection. Dropping it closes the socket.
     #[allow(clippy::missing_errors_doc, reason = "always the system's error")]
-    pub trait TcpStreamImpl: AsyncRead + AsyncWrite + Debug + Unpin {
+    pub trait TcpStreamImpl: AsyncRead + AsyncWrite + System + Debug + Unpin {
         /// The connection as std's.
         fn into_std(self) -> io::Result<std::net::TcpStream>;
         /// This end's address.
@@ -313,13 +330,19 @@ mod net {
 
     /// A listening TCP socket.
     #[allow(clippy::missing_errors_doc, reason = "always the system's error")]
-    pub trait TcpListenerImpl: Debug {
+    pub trait TcpListenerImpl: System + Debug {
         /// A connection.
         type Stream;
         /// The next connection.
         fn accept(&self) -> impl Future<Output = io::Result<(Self::Stream, SocketAddr)>> + Send;
+        /// As [`accept`](Self::accept), for code that polls: only the task that polled last is woken. Takes nothing from the budget.
+        fn poll_accept(&self, cx: &mut Context<'_>) -> Poll<io::Result<(Self::Stream, SocketAddr)>>;
         /// The address it listens on.
         fn local_addr(&self) -> io::Result<SocketAddr>;
+        /// How many hops its packets may take.
+        fn ttl(&self) -> io::Result<u32>;
+        /// Sets how many hops its packets may take.
+        fn set_ttl(&self, ttl: u32) -> io::Result<()>;
     }
 
     /// Which way an operation goes.
@@ -341,6 +364,9 @@ mod net {
 
         /// Ready once the system says that the socket is, asked anew at each wait. Only the task that polled last is woken.
         fn poll_readable(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
+
+        /// As [`poll_readable`](Self::poll_readable), for writing.
+        fn poll_writable(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>>;
 
         /// Waits until the system says that the socket may be written to, asked anew.
         fn writable(&self) -> impl Future<Output = io::Result<()>> + Send;
@@ -386,7 +412,7 @@ mod net {
     /// A Unix-domain connection. Dropping it closes the socket.
     #[cfg(unix)]
     #[allow(clippy::missing_errors_doc, reason = "always the system's error")]
-    pub trait UnixStreamImpl: AsyncRead + AsyncWrite + Debug + Unpin {
+    pub trait UnixStreamImpl: AsyncRead + AsyncWrite + System + Debug + Unpin {
         /// This end's address.
         fn local_addr(&self) -> io::Result<std::os::unix::net::SocketAddr>;
         /// The other end's address.
@@ -398,11 +424,13 @@ mod net {
     /// A Unix-domain listener.
     #[cfg(unix)]
     #[allow(clippy::missing_errors_doc, reason = "always the system's error")]
-    pub trait UnixListenerImpl: Debug {
+    pub trait UnixListenerImpl: System + Debug {
         /// A connection.
         type Stream;
         /// The next connection.
         fn accept(&self) -> impl Future<Output = io::Result<(Self::Stream, std::os::unix::net::SocketAddr)>> + Send;
+        /// As [`accept`](Self::accept), for code that polls: only the task that polled last is woken. Takes nothing from the budget.
+        fn poll_accept(&self, cx: &mut Context<'_>) -> Poll<io::Result<(Self::Stream, std::os::unix::net::SocketAddr)>>;
         /// The address it listens on.
         fn local_addr(&self) -> io::Result<std::os::unix::net::SocketAddr>;
     }

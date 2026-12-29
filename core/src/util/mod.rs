@@ -1,7 +1,27 @@
 //! Small things that tokio's files use.
 
-#![forbid(unsafe_code)]
 #![allow(dead_code, reason = "depends on the features")]
+
+#[rustfmt::skip]
+pub(crate) mod error;
+#[cfg(feature = "sync")]
+#[allow(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc, clippy::unwrap_used, reason = "tokio's file")]
+#[rustfmt::skip]
+pub(crate) mod linked_list;
+#[cfg(feature = "sync")]
+#[allow(clippy::undocumented_unsafe_blocks, reason = "tokio's file")]
+#[rustfmt::skip]
+mod wake_list;
+#[cfg(feature = "sync")]
+pub(crate) use wake_list::WakeList;
+#[cfg(all(feature = "fs", not(test)))]
+#[allow(clippy::undocumented_unsafe_blocks, reason = "tokio's file")]
+#[rustfmt::skip]
+pub(crate) mod as_ref;
+#[cfg(all(feature = "fs", not(test)))]
+#[allow(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc, reason = "tokio's file")]
+#[rustfmt::skip]
+mod typeid;
 
 pub(crate) mod memchr {
     pub(crate) fn memchr(needle: u8, haystack: &[u8]) -> Option<usize> {
@@ -19,7 +39,7 @@ pub(crate) mod trace {
 }
 
 /// A number below `n`, for `select!` to start with. Not for secrets.
-#[cfg(feature = "macros")]
+#[cfg(any(feature = "macros", feature = "sync"))]
 pub(crate) fn thread_rng_n(n: u32) -> u32 {
     use std::cell::Cell;
     use std::hash::{BuildHasher, RandomState};

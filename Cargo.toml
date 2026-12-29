@@ -5,10 +5,15 @@ members = ["core", "tokio-util", "tokio-rustls"]
 [workspace.package]
 edition = "2021"
 publish = false
-authors = ["PT Adaptif Sinergi Dinamis"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim"
 homepage = "https://adaptif.co.id/"
+
+# `tokio` is the real one here, to compile and test the two crates that stand on the package of that name. An application has another in its place.
+[workspace.dependencies]
+bytes = "1.12.2"
+pin-project-lite = "0.2.19"
+tokio = "1.55"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

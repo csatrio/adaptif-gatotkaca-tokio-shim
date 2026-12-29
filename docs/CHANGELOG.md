@@ -13,14 +13,29 @@ both the workspace's history and the project changelog for tags.
   (`docs/QA.md`, S14). `tokio!` exports them if the crate that calls it declares `macros`.
 - `core/`: `runtime::LocalOptions` and `Builder::build_local`, which `flavor = "local"` calls.
 - `just check-core` fails if the workspace has another `syn` than 3.
+- `tokio-util/` and `tokio-rustls/` work: upstream's code, on whichever package is named `tokio` (`docs/QA.md`, S15). They declare all features of upstream's.
+- `tokio-rustls/`: the traits of `source`, with which another TLS library than rustls serves the streams (S16); `TlsConnector::with_config` and `TlsAcceptor::with_config`.
+- `core/`, all as tokio's: `sync::{Mutex, RwLock, OnceCell, broadcast}`, the whole of `watch`, `SemaphorePermit` with `merge` and `split`; `fs` for writing, folders and
+  `OpenOptions`; `task::{JoinSet, coop::cooperative}`; `Handle::block_on`; `bind` of `TcpListener`, `UnixListener` and `UdpSocket`, `poll_accept`, `UdpSocket::{poll_recv_from,
+  poll_send_to}`, `TcpListener::{ttl, set_ttl}`; `TcpSocket::set_nodelay`, and `connect` of a new `TcpSocket`; `AsFd` and `AsSocket` of the sockets; `len`, `is_empty`,
+  `is_closed`, `capacity` and `max_capacity` of `mpsc`; `is_empty` and `is_terminated` of `oneshot`; `Builder::{enable_io, enable_time}`.
 
 ### Changed
 
 - `core/`: the feature `rt` depends on `pin-project-lite`.
+- **Breaking** for a runtime: `CoopImpl::may_block`, `HandleImpl::{block_on, spawn_mandatory_blocking}`, `NetImpl::open_tcp`, `poll_accept` of both listeners, `ttl` and `set_ttl` of `TcpListenerImpl` and
+  `UdpSocketImpl::poll_writable` are new and required, and sockets have to be `AsFd` or `AsSocket`. `FsImpl` is gone (S17).
+- `scripts/copies.py` was `scripts/core.py`, and checks all three crates (`just check-copies`). `scripts/extract.py` writes into no crate any more.
 - The method-extraction example is `scripts/extraction_example.rs`; it was `tokio/src/examples/extraction.rs`.
+
+### Fixed
+
+- `core/`: a task without a budget lost its place in the queue of a `Semaphore`, and with it that of a lock.
+- `core/`: the future of `TcpStream::connect` and the like borrowed the address, and was not `Send` for one that is not `Sync`.
 
 ### Removed
 
+- The generated skeletons in `tokio-util/` and `tokio-rustls/`, with `just generate`, `check-generated` and `overrideable-list`.
 - The generated package `tokio` (`tokio/`), a skeleton without behavior: a runtime brings the package of that name, on `core/` (`docs/QA.md`, S13). The generator and its lists
   cover `tokio-util` and `tokio-rustls`. Whoever patched `tokio` to this repository patches it to the runtime's crate.
 
@@ -112,6 +127,9 @@ both the workspace's history and the project changelog for tags.
 
 ## Retired decisions
 
+- S1 (2026-12-29): the shim targets a fixed set of features — retired because the two crates have all of upstream's (S15).
+- S7 (2026-12-29): `tokio-rustls` and `tokio-util` are generated as wrappers over `&'static dyn` traits — retired because they are upstream's working code now (S15, S16).
+- S8 (2026-12-29): methods that the extractor skips are written by hand — retired with S7.
 - S2 (2026-12-29): the package is named `tokio` at `1.55.1+shim.0` — retired because the user decided to remove the generated `tokio/`; replaced by S13.
 - S4 (2026-12-29): `scripts/extract.py generate` produces the single `tokio` crate source under root `src/` — retired because one generated tree is not enough for three patched packages; replaced by S5, which generates one member crate per upstream crate in the workspace.
 - S3 (2026-12-29): extraction emits one `<Name>Impl` trait per struct and leaves generic items `@overrideable` — retired because the user decided generic items are shimmed too and every method of `tokio-rustls/src/client.rs` must be extracted with matching signatures; replaced by S7, which shims generic structs/methods and trait impls in advanced mode.

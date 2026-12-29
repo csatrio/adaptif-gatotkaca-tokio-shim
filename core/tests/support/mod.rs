@@ -45,6 +45,10 @@ impl CoopImpl for Budget {
         poll();
         LEFT.set(left);
     }
+
+    fn may_block() -> bool {
+        LEFT.get().is_none()
+    }
 }
 
 adaptif_gatotkaca_tokio_shim::coop!(Budget);

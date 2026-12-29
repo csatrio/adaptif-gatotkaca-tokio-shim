@@ -3,8 +3,10 @@
 use std::fmt;
 use std::io;
 use std::path::Path;
+use std::task::{Context, Poll, ready};
 
 use crate::backend::{Credentials, NetImpl, UnixListenerImpl, UnixStreamImpl};
+use crate::task::coop::poll_proceed;
 
 /// An address: a path, or none.
 #[derive(Clone)]
@@ -77,6 +79,8 @@ impl UCred {
 pub struct UnixStream<B: NetImpl>(B::UnixStream);
 
 super::stream_io!(UnixStream);
+super::system!(UnixStream);
+super::system!(UnixListener);
 
 impl<B: NetImpl> UnixStream<B> {
     /// Connects to the listener at `path`. On Linux one that begins with a zero byte is an abstract name.
@@ -151,6 +155,20 @@ impl<B: NetImpl> fmt::Debug for UnixStream<B> {
 pub struct UnixListener<B: NetImpl>(B::UnixListener);
 
 impl<B: NetImpl> UnixListener<B> {
+    /// Listens at `path`. On Linux one that begins with a zero byte is an abstract name.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    ///
+    /// # Panics
+    ///
+    /// Panics outside a runtime.
+    #[track_caller]
+    pub fn bind<P: AsRef<Path>>(path: P) -> io::Result<Self> {
+        Self::bind_addr(&address(path.as_ref())?)
+    }
+
     /// Listens on `addr`.
     ///
     /// # Errors
@@ -173,6 +191,19 @@ impl<B: NetImpl> UnixListener<B> {
     /// The system's error.
     pub async fn accept(&self) -> io::Result<(UnixStream<B>, SocketAddr)> {
         self.0.accept().await.map(|(stream, peer)| (UnixStream(stream), SocketAddr(peer)))
+    }
+
+    /// As [`accept`](Self::accept), for code that polls: only the task that polled last is woken.
+    ///
+    /// # Errors
+    ///
+    /// The system's error.
+    pub fn poll_accept(&self, cx: &mut Context<'_>) -> Poll<io::Result<(UnixStream<B>, SocketAddr)>> {
+        let coop = ready!(poll_proceed(cx));
+        let result = ready!(self.0.poll_accept(cx));
+        coop.made_progress();
+        let (stream, peer) = result?;
+        Poll::Ready(Ok((UnixStream(stream), SocketAddr(peer))))
     }
 
     /// The address it listens on.

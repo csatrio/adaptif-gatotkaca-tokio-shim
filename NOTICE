@@ -1,12 +1,13 @@
 adaptif-gatotkaca-tokio-shim
 
-The generated shim sources are extracted from the upstream crates below, and `core/` holds copies of files. Their license notices follow.
+The crates here hold files of the upstream crates below. Their license notices follow.
 
 - `core/` holds files of tokio 1.55.1 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio Contributors, under the MIT license in
-  `core/LICENSE-MIT`. `scripts/core.py` lists them.
-- `tokio-util/` is extracted from tokio-util 0.7.20 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio
+  `core/LICENSE-MIT`. `scripts/copies.py` lists them.
+- `tokio-util/src/` is that of tokio-util 0.7.20 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio
   Contributors, under the MIT license.
-- `tokio-rustls/` is extracted from tokio-rustls 0.26.6 (<https://github.com/rustls/tokio-rustls>), Copyright (c) 2017
+- `tokio-rustls/src/` is that of tokio-rustls 0.26.6 (<https://github.com/rustls/tokio-rustls>), changed where a comment says `shim:`, and with
+  `source.rs` added; `tests/` but `source.rs`, and `README.md`, are from the same repository. Copyright (c) 2017
   quininer kel, under "MIT OR Apache-2.0". Its Apache-2.0 license text is the standard text in `LICENSE-APACHE`.
 
 ===============================================================================
