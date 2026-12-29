@@ -7,8 +7,14 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+## [v1.0.0] - 2026-12-29
+
 ### Added
 
+- License and copyright: the workspace is licensed under MIT OR Apache-2.0 (`LICENSE-APACHE`, `LICENSE-MIT`), with the
+  copyright notice `Copyright © 2026 PT Adaptif Sinergi Dinamis (<https://adaptif.co.id/>)`, upstream notices in
+  `NOTICE`, and author/license/homepage metadata in the workspace and member manifests; `README.md` has a License
+  section.
 - Repository setup: Rust crate scaffold (`Cargo.toml`, `src/lib.rs`), `Justfile` gate, `rustfmt.toml`,
   `rust-toolchain.toml`, `scripts/format_hook.sh`, root `AGENTS.md` and `CLAUDE.md`, and the flat documents under
   `docs/`.

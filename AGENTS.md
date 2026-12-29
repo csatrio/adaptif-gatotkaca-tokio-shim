@@ -117,6 +117,8 @@ done directly.
 - `Justfile`: all recipes (`build`, `fmt`, `check`, `test`, `verify`, `format-file`, shell and watch recipes).
 - `rustfmt.toml`, `rust-toolchain.toml`: Rust formatter and pinned toolchain configuration.
 - `.editorconfig`, `.gitignore`: repository-wide tooling.
+- `LICENSE-APACHE`, `LICENSE-MIT`, `NOTICE`: the MIT OR Apache-2.0 license texts, the PT Adaptif Sinergi Dinamis
+  copyright notice and the upstream tokio/tokio-util/tokio-rustls notices (`README.md`, "License").
 - `README.md`: for users and implementors (what the workspace offers); this file is for whoever develops it. A fact lives
   in one of them, not both.
 

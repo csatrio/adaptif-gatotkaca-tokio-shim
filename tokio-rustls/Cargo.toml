@@ -5,7 +5,10 @@ description = "A shim for tokio-rustls's ring feature"
 version = "0.26.6+shim.0"
 edition.workspace = true
 publish.workspace = true
+authors.workspace = true
+license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 
 [lib]
 name = "tokio_rustls"

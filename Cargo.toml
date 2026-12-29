@@ -5,7 +5,10 @@ members = ["tokio", "tokio-util", "tokio-rustls"]
 [workspace.package]
 edition = "2021"
 publish = false
+authors = ["PT Adaptif Sinergi Dinamis"]
+license = "MIT OR Apache-2.0"
 repository = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim"
+homepage = "https://adaptif.co.id/"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

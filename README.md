@@ -418,3 +418,21 @@ source or `GENERATED.toml` hashes drift. Other useful recipes:
 | Check generated sources match the extractor | `just check-generated` |
 | Refresh the Overrideable files list | `just overrideable-list` |
 | Format, lint and run all checks/tests | `just verify` |
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this work by you, as defined in the Apache-2.0 license, shall
+be dual licensed as above, without any additional terms or conditions.
+
+The generated shim sources are extracted from tokio, tokio-util and tokio-rustls; their copyright notices are in
+[NOTICE](./NOTICE).
+
+Copyright © 2026 [PT Adaptif Sinergi Dinamis](https://adaptif.co.id/).
