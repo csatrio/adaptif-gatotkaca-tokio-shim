@@ -38,6 +38,13 @@ Run `just vendor-sync` first to populate the git-ignored `vendor/` directory, th
 `just extract-report vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src` to see what the extractor takes
 from each upstream file.
 
+## Skipped methods
+
+Methods `scripts/extract.py` reports as skipped are not generated; they are handled manually rather than by extending
+the extractor for individual cases. The extractor report (`just extract-report vendor/tokio/src vendor/tokio-util/src
+vendor/tokio-rustls/src`, or `just generate` with `--report`) is the working list, and `docs/TODO.md` tracks the
+remaining totals.
+
 ## Overrideable files
 
 Generated files that contain generic items this extractor cannot turn into an object-safe trait. Each

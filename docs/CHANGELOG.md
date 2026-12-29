@@ -48,6 +48,8 @@ both the workspace's history and the project changelog for tags.
 
 ### Changed
 
+- `README.md` and `docs/TODO.md` record that methods reported skipped by the extractor are handled manually rather than
+  by extending the extractor (`docs/QA.md`, S8).
 - `scripts/extract.py` advanced extraction mode for `tokio-rustls`: public generic and tuple structs, generic
   inherent methods, trait impls and top-level functions are parsed; generic methods use erased dispatch
   (`ErasedValue`, erased callback adapters) and struct type parameters use `dyn Any`/`PhantomData`; unresolved
