@@ -23,7 +23,7 @@ fmt: fmt-shell
     cargo fmt --all
 
 # Format check and lint. Writes no source.
-check: check-shell check-vendor check-extract check-generated
+check: check-shell check-vendor check-extract check-generated check-core
     cargo fmt --all -- --check -l
     cargo clippy -q --all-targets --message-format=short -- -D warnings
 
@@ -127,8 +127,8 @@ test:
     #!/usr/bin/env bash
     set -euo pipefail
     {{ watch }}
-    cargo test -q --no-run
-    watch test {{ full_deadline }} 0 cargo test -q
+    cargo test -q --all-features --no-run
+    watch test {{ full_deadline }} 0 cargo test -q --all-features
 
 # The tests a filter selects, watched: one big test while it is being written or debugged.
 test-watch *filter:
@@ -205,6 +205,14 @@ check-shell:
 # The vendored upstream trees match their hash manifests (and upstream when its source is local).
 check-vendor:
     python3 -I scripts/vendor.py check
+
+# `core/`: tokio's files in it are tokio's, and it is free of warnings with each of its features alone and with all.
+check-core:
+    python3 -I scripts/core.py check
+    for features in "" fs io-util net rt rt-multi-thread sync time; do \
+        cargo clippy -q -p adaptif-gatotkaca-tokio-shim --features "$features" --message-format=short -- -D warnings; \
+    done
+    cargo clippy -q -p adaptif-gatotkaca-tokio-shim --all-features --all-targets --message-format=short -- -D warnings
 
 # Copy the pinned upstream source(s) into vendor/<crate>/ (all crates without an argument) and rewrite the manifests.
 vendor-sync crate="":

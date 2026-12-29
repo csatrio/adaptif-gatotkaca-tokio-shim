@@ -1,5 +1,32 @@
 # adaptif-gatotkaca-tokio-shim
 
+## `core/`: tokio's API for a runtime of your own
+
+The crate `adaptif-gatotkaca-tokio-shim` in `core/` is the part that **works**: tokio's `io` and `sync`, and `net`, `time`, `task`, `runtime` and
+`fs` (reading only) generic over a runtime, each as far as `gatotkaca-web` and `reqwest` need it: no `sync::Mutex`, `broadcast` or `Barrier`, for one. It knows no runtime, so there is no circle of dependencies:
+
+```text
+application ──> tokio (the runtime's crate of that name) ──> adaptif-gatotkaca-tokio-shim
+                              └───────────────────────────> the runtime
+```
+
+A runtime brings a crate named `tokio` that applications patch in. In it one type, a handle to the runtime, implements the traits of `backend`
+(`CoopImpl`, `HandleImpl`, `TimeImpl`, `NetImpl`, `FsImpl`), and one line writes tokio's modules:
+
+```rust
+adaptif_gatotkaca_tokio_shim::tokio!(crate::Backend);
+```
+
+`tokio-shim/` of [adaptif-gatotkaca-snap](https://github.com/csatrio/adaptif-gatotkaca-snap) is the example, some 500 lines. On it pass 397 of tokio's own
+tests and the test suite of `gatotkaca-web`. An application then needs only `[patch.crates-io] tokio = ...`, and no call at its start.
+
+Calls are dispatched statically: nothing is boxed for a socket or a timer, and dropping a socket closes it. The budget that `mpsc` or `duplex` take from is joined by the
+linker, since they have no runtime in their type; a program without one does not link. There are no macros but `pin!`, and what is missing is an error of the compiler.
+
+The rest of this document is about the three generated packages, which are still skeletons.
+
+## The generated packages
+
 A dependency-free workspace of three shim packages for the target dependency set of `tokio`, `tokio-util` and
 `tokio-rustls`:
 

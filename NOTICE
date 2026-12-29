@@ -1,7 +1,9 @@
 adaptif-gatotkaca-tokio-shim
 
-The generated shim sources are extracted from the upstream crates below. Their license notices follow.
+The generated shim sources are extracted from the upstream crates below, and `core/` holds copies of files. Their license notices follow.
 
+- `core/` holds files of tokio 1.55.1 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio Contributors, under the MIT license in
+  `core/LICENSE-MIT`. `scripts/core.py` lists them.
 - `tokio/` is extracted from tokio 1.55.1 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio Contributors,
   under the MIT license.
 - `tokio-util/` is extracted from tokio-util 0.7.20 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio

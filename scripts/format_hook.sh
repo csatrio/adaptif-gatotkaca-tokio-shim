@@ -26,4 +26,7 @@ case "$f" in
         exit 1
         ;;
 esac
-rustfmt --edition 2021 --config-path "$here/rustfmt.toml" "$f"
+# `core/` has another edition than the generated crates.
+edition=2021
+[[ "$f" != "$here"/core/* ]] || edition=2024
+rustfmt --edition "$edition" --config-path "$here/rustfmt.toml" "$f"

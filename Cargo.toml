@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["tokio", "tokio-util", "tokio-rustls"]
+members = ["core", "tokio", "tokio-util", "tokio-rustls"]
 
 [workspace.package]
 edition = "2021"

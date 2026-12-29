@@ -1,0 +1,47 @@
+[package]
+# Not named `tokio`: the package that applications patch in is the backend's, and a build with two packages of that name makes
+# `cargo update tokio` ambiguous (docs/QA.md, S9).
+name = "adaptif-gatotkaca-tokio-shim"
+description = "The part of tokio's API that needs no runtime, and the traits a runtime implements to be the rest of it"
+# The tokio whose API it follows is in `vendor/tokio` (1.55.1).
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+publish.workspace = true
+authors = ["Tokio Contributors <team@tokio.rs>", "PT Adaptif Sinergi Dinamis"]
+# The copied files are tokio's.
+license = "MIT"
+repository.workspace = true
+homepage.workspace = true
+
+[lib]
+# The examples in the copied files are tokio's, and use what is not here.
+doctest = false
+
+# By tokio's names: `tokio!` writes modules by the features of the crate that calls it, which passes them on to these.
+[features]
+default = []
+fs = []
+io-util = ["dep:bytes", "dep:pin-project-lite"]
+net = []
+rt = []
+rt-multi-thread = ["rt"]
+sync = []
+time = ["dep:pin-project-lite"]
+
+# Both are in tokio's own public API or files: `AsyncReadExt::read_buf` takes a `bytes::BufMut` (docs/QA.md, S10).
+[dependencies]
+bytes = { version = "1.12.2", optional = true }
+pin-project-lite = { version = "0.2.19", optional = true }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+# In tokio's files.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(tokio_unstable)', 'cfg(docsrs)', 'cfg(loom)', 'cfg(feature, values("test-util", "tracing", "taskdump", "process", "io-std", "signal"))'] }
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+unwrap_used = "deny"
+expect_used = "deny"

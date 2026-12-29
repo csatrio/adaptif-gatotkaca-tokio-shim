@@ -7,6 +7,16 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+### Added
+
+- `core/`, the package `adaptif-gatotkaca-tokio-shim`: tokio's API without a runtime, with the traits a runtime implements and the macro `tokio!` that writes tokio's
+  modules on it (`docs/QA.md`, S9 to S12). `io`, `sync` and the rest come from the shim of adaptif-gatotkaca-snap, which implements these traits now.
+- `scripts/core.py` and `just check-core`, in `just check`: tokio's files in `core/` are those of `vendor/tokio`, and every feature alone is free of warnings.
+
+### Changed
+
+- `just test` runs with all features.
+
 ## [v1.0.0] - 2026-12-29
 
 ### Added

@@ -23,6 +23,14 @@ implemented yet.
 
 ## Structure
 
+- `core/`: package `adaptif-gatotkaca-tokio-shim` `0.1.0`, the one with behavior. Its API is tokio 1.55.1's, as far as `gatotkaca-web` and `reqwest` need it.
+  - `backend.rs`: what a runtime implements. `HandleImpl` is the root, a handle that is `Clone + Send + Sync`; `RuntimeImpl`, `TimeImpl`, `NetImpl` and `FsImpl` hang on it, and
+    the objects are associated types (`TcpStreamImpl`, `UdpSocketImpl`, `JoinHandleImpl`, ...).
+  - `bind.rs`: `tokio!` writes the modules `fs`, `io`, `net`, `runtime`, `sync`, `task` and `time` in the crate that calls it: aliases such as
+    `type TcpStream = net::TcpStream<Backend>`, and functions that name the backend.
+  - `task/coop.rs`: the budget, four functions that `coop!` defines and the linker finds.
+  - `io/`, `time/error.rs` and `time/instant.rs`: tokio's files. `time/interval.rs` and `time/timeout.rs`: tokio's, made generic.
+  - `sync/`: written here, on std's locks. `net/`, `runtime/`, `task/`, `fs.rs`, `time/sleep.rs`: written here, over the traits.
 - `Cargo.toml`: virtual workspace manifest (`members = ["tokio", "tokio-util", "tokio-rustls"]`) with shared
   `[workspace.package]` metadata and `[workspace.lints]`; no dependencies.
 - `tokio/`: package `tokio` `1.55.1+shim.0`, features `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`
