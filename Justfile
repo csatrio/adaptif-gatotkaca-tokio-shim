@@ -23,7 +23,7 @@ fmt: fmt-shell
     cargo fmt --all
 
 # Format check and lint. Writes no source.
-check: check-shell check-vendor
+check: check-shell check-vendor check-extract
     cargo fmt --all -- --check -l
     cargo clippy -q --all-targets --message-format=short -- -D warnings
 
@@ -213,6 +213,18 @@ vendor-sync crate="tokio":
 # The vendor script's own tests.
 vendor-self-test:
     python3 -I scripts/vendor.py self-test
+
+# The extractor's own tests: parses a fixture, emits the wrapper, compiles and runs it with rustc.
+check-extract:
+    python3 -I scripts/extract.py self-test
+
+# Report what the extractor would take from source files or directories.
+extract-report *paths:
+    python3 -I scripts/extract.py report {{ paths }}
+
+# Regenerate the Overrideable files list in README.md from the vendored tokio source.
+overrideable-list:
+    python3 -I scripts/extract.py overrideable vendor/tokio/src --readme README.md
 
 # The done gate: run before declaring work finished.
 verify: check test

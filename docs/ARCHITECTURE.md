@@ -1,7 +1,7 @@
 # Architecture
 
-Status: scaffold with the upstream tokio source vendored; the extraction pass and shim behavior are not implemented
-yet.
+Status: scaffold with the upstream tokio source vendored and the extraction tool in place; generated source is not
+wired into the crate yet and shim behavior is not implemented.
 
 Scope: the entire single crate `tokio` (the package name for `adaptif-gatotkaca-tokio-shim`; `Cargo.toml`, `src/`),
 and the vendored upstream snapshot under `vendor/tokio/`. The repository has one language and one crate, so this
@@ -24,6 +24,10 @@ dependency feature set in `QA.md` (S1). No shim API is implemented yet.
 - `vendor/tokio/`: verbatim snapshot of upstream tokio 1.55.1 (`src/`, `Cargo.toml.orig`, `LICENSE`) and
   `MANIFEST.toml` with every file's status and sha256.
 - `scripts/vendor.py`: syncs the pinned upstream crate into `vendor/<crate>/`, writes and checks the manifest.
+- `scripts/extract.py`: parses vendored files, extracts supported inherent instance methods into a
+  `<Name>Impl: Send + Sync` trait with `&self` receivers, and emits a `<Name>` wrapper holding
+  `&'static dyn <Name>Impl` with `construct` and delegating methods that preserve upstream visibility and signatures.
+  Files with generic items are marked `// @overrideable` and listed in `README.md`, "Overrideable files".
 - `scripts/format_hook.sh`: formats one non-vendored `.rs` file with `rustfmt.toml`.
 - `Justfile`: build, format, lint, test, vendor and gate recipes.
 
@@ -47,4 +51,6 @@ The commands that build and test the crate, through `just`:
 - `just check`
 - `just test`
 - `just vendor-self-test`
+- `just check-extract`
+- `just extract-report vendor/tokio/src`
 - `just verify`
