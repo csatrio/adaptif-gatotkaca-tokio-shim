@@ -7,6 +7,8 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+## [v1.1.0] - 2026-12-29
+
 ### Added
 
 - `core/`, the package `adaptif-gatotkaca-tokio-shim`: tokio's API without a runtime, with the traits a runtime implements and the macro `tokio!` that writes tokio's
