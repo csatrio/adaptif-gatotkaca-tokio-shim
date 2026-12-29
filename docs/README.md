@@ -2,7 +2,7 @@
 
 The index of this repository's documents. How they are kept: `AGENTS.md`, "Docs".
 
-This repository has one language (Rust) and four workspace crates (`core/`, `tokio/`, `tokio-util/`, `tokio-rustls/`), so its
+This repository has one language (Rust) and three workspace crates (`core/`, `tokio-util/`, `tokio-rustls/`), so its
 documents are flat directly in `docs/` rather than under `docs/<module>/`.
 
 | Document | Holds |

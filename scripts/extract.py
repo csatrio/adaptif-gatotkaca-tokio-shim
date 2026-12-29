@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract implementor traits and delegating wrappers from vendored Rust source.
 
-The pattern is `tokio/src/examples/extraction.rs`: for each braced, non-generic struct with inherent methods
+The pattern is `scripts/extraction_example.rs`: for each braced, non-generic struct with inherent methods
 taking a `self` receiver, emit
 
     trait <Name>Impl: Send + Sync { <signatures, receiver normalised to &self> }
@@ -2181,27 +2181,6 @@ RUST_KEYWORDS = set(
     "fn mut ref dyn impl for where as in const unsafe extern move async await true false let if else match return type "
     "struct enum trait union mod use pub crate super self Self std core alloc".split()
 )
-# Features of work: io-util, net, rt-multi-thread, time, plus sync required transitively by tokio-util's `rt`.
-SKIP_SOURCE_PREFIXES = (
-    "fs/",
-    "fs.rs",
-    "process/",
-    "signal/",
-    "macros/",
-    "loom/",
-    "runtime/metrics/",
-    "runtime/tests/",
-    "runtime/time_alt/",
-    "runtime/dump.rs",
-    "runtime/io/driver/uring.rs",
-    "io/uring/",
-    "io/bsd/",
-    "io/stdin.rs",
-    "io/stdout.rs",
-    "io/stderr.rs",
-    "io/stdio_common.rs",
-    "net/windows/",
-)
 # tokio-util with only the `rt` feature: codec, compat, io, net, time, udp and tracing are feature-gated off, and
 # `join-map` is not enabled.
 TOKIO_UTIL_SKIP_SOURCE_PREFIXES = (
@@ -2233,13 +2212,12 @@ class CrateSource:
 
 
 CRATE_SOURCES = {
-    "tokio": CrateSource("tokio", "vendor/tokio/src", "tokio/src", SKIP_SOURCE_PREFIXES),
     "tokio-util": CrateSource("tokio-util", "vendor/tokio-util/src", "tokio-util/src", TOKIO_UTIL_SKIP_SOURCE_PREFIXES),
     "tokio-rustls": CrateSource("tokio-rustls", "vendor/tokio-rustls/src", "tokio-rustls/src", TOKIO_RUSTLS_SKIP_SOURCE_PREFIXES, advanced=True),
 }
 
 
-def keep_source_path(rel: str, crate: str = "tokio") -> bool:
+def keep_source_path(rel: str, crate: str) -> bool:
     config = CRATE_SOURCES[crate]
     if any(rel == prefix or rel.startswith(prefix) for prefix in config.skip_prefixes):
         return False
@@ -2974,8 +2952,6 @@ def generate_tree(repo: Path, crate: str, out_dir: Path | None = None) -> tuple[
             stale.unlink()
             removed += 1
     for path in sorted((p for p in out.rglob("*") if p.is_dir()), reverse=True):
-        if path == out / "examples":
-            continue
         if not any(path.iterdir()):
             path.rmdir()
     manifest_path.write_text(render_generated_manifest(outputs, config.source), encoding="utf-8")

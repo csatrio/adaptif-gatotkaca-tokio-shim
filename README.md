@@ -23,16 +23,15 @@ tests and the test suite of `gatotkaca-web`. An application then needs only `[pa
 Calls are dispatched statically: nothing is boxed for a socket or a timer, and dropping a socket closes it. The budget that `mpsc` or `duplex` take from is joined by the
 linker, since they have no runtime in their type; a program without one does not link. There are no macros but `pin!`, and what is missing is an error of the compiler.
 
-The rest of this document is about the three generated packages, which are still skeletons.
+The rest of this document is about the two generated packages, which are still skeletons. With `tokio` of a runtime, applications use the real `tokio-util` and
+`tokio-rustls`.
 
 ## The generated packages
 
-A dependency-free workspace of three shim packages for the target dependency set of `tokio`, `tokio-util` and
-`tokio-rustls`:
+Two shim packages without dependencies, for the target dependency set of `tokio-util` and `tokio-rustls`:
 
 | Package | Version | Library name | Declared Cargo features |
 |---|---|---|---|
-| `tokio` | `1.55.1+shim.0` | `tokio` | `default = []`, `io-util`, `net`, `rt`, `rt-multi-thread = ["rt"]`, `sync`, `time` |
 | `tokio-util` | `0.7.20+shim.0` | `tokio_util` | `default = []`, `rt` |
 | `tokio-rustls` | `0.26.6+shim.0` | `tokio_rustls` | `default = []`, `ring` |
 
@@ -40,9 +39,9 @@ The packages are **not published**: every member has `publish = false`, and the 
 projects on crates.io. They are meant to be consumed through Cargo's `[patch.crates-io]` table from this Git
 repository or a local path.
 
-Status: upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored locally under `vendor/`
-(git-ignored; run `just vendor-sync` to create and fill it). `scripts/extract.py` generates the three shim crates
-under `tokio/`, `tokio-util/` and `tokio-rustls/` for the target dependency features on Linux: implementor traits
+Status: upstream `tokio` 1.55.1 (for `core/`), `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored locally under
+`vendor/` (git-ignored; run `just vendor-sync` to create and fill it). `scripts/extract.py` generates the two shim crates
+under `tokio-util/` and `tokio-rustls/` for the target dependency features on Linux: implementor traits
 (`<Name>Impl`) and zero-allocation `&'static dyn` delegating wrappers for the extracted public structs. The crates
 compile and export the extracted public API **skeleton**; runtime behavior is not implemented yet, and the generated
 trait implementations and free functions are compiling `unimplemented!()` stubs.
@@ -57,8 +56,8 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring"]
 tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 ```
 
-`tokio` also declares `rt` (which `rt-multi-thread` enables) and `sync` (requested transitively and needed by the
-generated `tokio::sync` and `tokio::task` modules). All declared features are empty: they exist so Cargo can resolve
+`tokio` is `core/` with the crate of a runtime; `sync` is requested transitively. The declared features of the generated
+packages are empty: they exist so Cargo can resolve
 requests from dependents without dropping the patch, not to gate implementations.
 
 Features of upstream crates that are not in the target set (`fs`, `process`, `signal`, `macros`, `io-std`,
@@ -72,7 +71,6 @@ with a warning; keep the dependency tree on the target set or add the feature an
 
 ```toml
 [patch.crates-io]
-tokio = { path = "path/to/adaptif-gatotkaca-tokio-shim/tokio" }
 tokio-util = { path = "path/to/adaptif-gatotkaca-tokio-shim/tokio-util" }
 tokio-rustls = { path = "path/to/adaptif-gatotkaca-tokio-shim/tokio-rustls" }
 ```
@@ -81,20 +79,18 @@ tokio-rustls = { path = "path/to/adaptif-gatotkaca-tokio-shim/tokio-rustls" }
 
 ```toml
 [patch.crates-io]
-tokio = { git = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim", tag = "<release-tag>" }
 tokio-util = { git = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim", tag = "<release-tag>" }
 tokio-rustls = { git = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim", tag = "<release-tag>" }
 ```
 
-Use the **same revision** (`tag`, `rev`, or `branch`) for all three entries. The repository is a workspace; Cargo
-finds the package named `tokio`, `tokio-util` or `tokio-rustls` in it by package name, and a patch is applied to both
+Use the **same revision** (`tag`, `rev`, or `branch`) for both entries. The repository is a workspace; Cargo
+finds the package named `tokio-util` or `tokio-rustls` in it by package name, and a patch is applied to both
 direct and transitive dependencies that request those names.
 
 After adding or changing a patch, refresh an existing lock file and confirm that the patch is actually used:
 
 ```sh
-cargo update -p tokio -p tokio-util -p tokio-rustls
-cargo tree -i tokio
+cargo update -p tokio-util -p tokio-rustls
 cargo tree -i tokio-util
 cargo tree -i tokio-rustls
 ```
@@ -117,7 +113,7 @@ Cargo matches `[patch.crates-io]` entries by **package name**, and packages on c
   `hyper`, `h2` or any other crate whose manifest asks for package `tokio`. Renaming a direct dependency or setting
   `[lib] name = "tokio"` does not change Cargo's package-name matching for `[patch.crates-io]`.
 
-Therefore keep the package names `tokio`, `tokio-util` and `tokio-rustls` and distribute them by Git or path with
+Therefore the packages `tokio-util` and `tokio-rustls` keep their names, as does the `tokio` that a runtime brings, and are distributed by Git or path with
 `publish = false`.
 
 ## Crate features and generated surface
@@ -126,30 +122,6 @@ Each crate's files under `<crate>/src/` are generated from the vendored source f
 They contain the public structs and module tree from upstream, with re-exports that target generated structs. The
 generated source mirrors the upstream API paths, but only the items the extractor can shim are present; see
 [Limitations and current coverage](#limitations-and-current-coverage).
-
-### `tokio` (`tokio/`)
-
-- **Cargo features:** `io-util`, `net`, `rt`, `rt-multi-thread` (enables `rt`), `sync`, `time`; none are default.
-- **Generated modules and wrapper structs:**
-  - `tokio::future`: re-export of `std::future::Future`.
-  - `tokio::io`, `tokio::io::util`, and `tokio::io::util::{empty, mem, repeat, sink}`: `Empty`, `DuplexStream`,
-    `SimplexStream`, `Repeat`, `Sink`; re-exports `std::io::{Error, ErrorKind, Result, SeekFrom}`.
-  - `tokio::net` and `tokio::net::{tcp, udp, unix}`: `TcpListener`, `TcpSocket`, `TcpStream`, `UdpSocket`,
-    `OwnedReadHalf`, `OwnedWriteHalf` (TCP and Unix variants), `UnixDatagram`, `UnixListener`, `UnixSocket`,
-    `UnixStream`, `Permissions`, `OpenOptions`, `Sender`, `Receiver`, `UCred`.
-  - `tokio::runtime` and its submodules (`builder`, `event_loop`, `handle`, `local_runtime`, `runtime`, `task`,
-    `task::trace`): `Builder`, `Handle`, `TryCurrentError`, `LocalOptions`, `LocalRuntime`, `Runtime`,
-    `EventLoop`, `LocalEventLoop`, `Unparker`, `AbortHandle`, `JoinError`, `TraceMeta`, `RngSeed`.
-  - `tokio::sync` and `tokio::sync::{barrier, notify, semaphore}`: `Barrier`, `Notify`, `OwnedNotified`,
-    `Semaphore`, `OwnedSemaphorePermit`.
-  - `tokio::task` and `tokio::task::{local, task_local}`: `LocalSet`, `LocalEnterGuard` (`local`) and `AccessError`
-    (`task_local`).
-  - `tokio::time` and `tokio::time::{instant, interval, sleep}`: `Instant`, `Interval`, `Sleep`; re-export of
-    `std::time::Duration`.
-  - `tokio::util::rand`: `RngSeed`.
-- **Generated source:** 50 files. Implementor traits live beside their wrappers, for example
-  `tokio::time::instant::InstantImpl`, `tokio::runtime::handle::HandleImpl`, `tokio::sync::notify::NotifyImpl` and
-  `tokio::net::tcp::stream::TcpStreamImpl`.
 
 ### `tokio-util` (`tokio-util/`)
 
@@ -176,7 +148,7 @@ generated source mirrors the upstream API paths, but only the items the extracto
   `TlsConnectorImpl`, `TlsConnectorWithAlpnImpl`, `ConnectImpl`, `FallibleConnectImpl`, `TlsStreamImpl`,
   `TlsAcceptorImpl`, `LazyConfigAcceptorImpl`, `StartHandshakeImpl`, `AcceptImpl`, `FallibleAcceptImpl`.
 
-All three crates have no dependencies and never depend on `tokio`, `tokio-util`, `tokio-rustls`, `mio`, `rustls`,
+Both crates have no dependencies and never depend on `tokio`, `tokio-util`, `tokio-rustls`, `mio`, `rustls`,
 `ring`, or another upstream-only crate.
 
 ## Implementing the `<Name>Impl` traits
@@ -192,24 +164,24 @@ upstream instance methods      ->  generated trait NameImpl: Send + Sync
 A wrapper holds only the shared implementation pointer:
 
 ```rust
-pub trait InstantImpl: Send + Sync {
-    fn into_std(&self) -> std::time::Instant;
-    fn duration_since(&self, earlier: Instant) -> Duration;
+pub trait PollSemaphoreImpl: Send + Sync {
+    fn close(&self);
+    fn available_permits(&self) -> usize;
     // ...
 }
 
-pub struct Instant {
-    implementation: &'static dyn InstantImpl,
+pub struct PollSemaphore {
+    implementation: &'static dyn PollSemaphoreImpl,
 }
 
-impl Instant {
-    pub fn construct(implementation: &'static dyn InstantImpl) -> Self {
+impl PollSemaphore {
+    pub fn construct(implementation: &'static dyn PollSemaphoreImpl) -> Self {
         Self { implementation }
     }
 
     #[inline]
-    pub fn into_std(self) -> std::time::Instant {
-        self.implementation.into_std()
+    pub fn available_permits(&self) -> usize {
+        self.implementation.available_permits()
     }
     // ...
 }
@@ -222,21 +194,25 @@ mutability (`Mutex`, atomics, channels, etc.). The implementation must be `Send 
 common setup is one `static` value per runtime, or a value leaked once, passed to `construct`:
 
 ```rust
-use tokio::runtime::handle::HandleImpl;
-use tokio::runtime::Handle;
+use tokio_util::task::LocalPoolHandle;
+use tokio_util::task::spawn_pinned::LocalPoolHandleImpl;
 
-struct MyHandle;
+struct MyPool;
 
-impl HandleImpl for MyHandle {
-    fn name(&self) -> Option<&str> {
-        Some("my-runtime")
+impl LocalPoolHandleImpl for MyPool {
+    fn num_threads(&self) -> usize {
+        1
+    }
+
+    fn get_task_loads_for_each_worker(&self) -> Vec<usize> {
+        vec![0]
     }
 }
 
-static MY_HANDLE: MyHandle = MyHandle;
+static MY_POOL: MyPool = MyPool;
 
-fn make_handle() -> Handle {
-    Handle::construct(&MY_HANDLE)
+fn make_pool() -> LocalPoolHandle {
+    LocalPoolHandle::construct(&MY_POOL)
 }
 ```
 
@@ -244,31 +220,31 @@ A stateful implementation uses interior mutability because the trait receives `&
 
 ```rust
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::sync::notify::NotifyImpl;
-use tokio::sync::Notify;
+use tokio_util::sync::PollSemaphore;
+use tokio_util::sync::poll_semaphore::PollSemaphoreImpl;
 
-struct CountingNotify {
-    calls: AtomicUsize,
+struct Permits {
+    left: AtomicUsize,
 }
 
-impl NotifyImpl for CountingNotify {
-    fn notify_one(&self) {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+impl PollSemaphoreImpl for Permits {
+    fn close(&self) {
+        self.left.store(0, Ordering::Relaxed);
     }
 
-    fn notify_last(&self) {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+    fn available_permits(&self) -> usize {
+        self.left.load(Ordering::Relaxed)
     }
 
-    fn notify_waiters(&self) {
-        self.calls.fetch_add(1, Ordering::Relaxed);
+    fn add_permits(&self, n: usize) {
+        self.left.fetch_add(n, Ordering::Relaxed);
     }
 }
 
-static NOTIFY: CountingNotify = CountingNotify { calls: AtomicUsize::new(0) };
+static PERMITS: Permits = Permits { left: AtomicUsize::new(0) };
 
-fn make_notify() -> Notify {
-    Notify::construct(&NOTIFY)
+fn make_semaphore() -> PollSemaphore {
+    PollSemaphore::construct(&PERMITS)
 }
 ```
 
@@ -280,14 +256,14 @@ To implement a trait:
 3. Keep the implementation type `Send + Sync` and `'static`; use interior mutability for mutable state.
 4. Pass a `&'static dyn <Name>Impl` to `<Name>::construct`; the wrapper's public methods then dispatch to it.
 
-Some generated traits are empty (`BarrierImpl`, `EmptyImpl`, `RngSeedImpl`, `FallibleAcceptImpl`, etc.) because the
+Some generated traits are empty (`FallibleAcceptImpl`, for one) because the
 extractor found no supported instance methods for that struct; those wrappers still have `construct` and can be used
 as type placeholders until their implementations are written.
 
 **Current wrapper limitation:** the generated wrapper contains no per-instance fields other than the implementation
 pointer (and `PhantomData` for generic parameters). `construct` does not take an instance payload. This is enough for
-shared runtime/global implementations and for the API skeleton, but a stateful value such as a concrete `Instant` or
-an open `TcpStream` needs additional state storage or a hand-written replacement of an `@overrideable` file. The
+shared runtime/global implementations and for the API skeleton, but a stateful value such as one
+`CancellationToken` among many needs additional state storage or a hand-written replacement of an `@overrideable` file. The
 generated wrappers are not yet a complete behavioral shim.
 
 ## `tokio-rustls` advanced extraction details
@@ -355,56 +331,33 @@ trait-impl methods, 1 free function); `server.rs` has 29 of 32, still skipping `
 
 ## Overrideable files
 
-Some legacy-mode files contain generic items this extractor cannot turn into an object-safe trait. Each generated
-file carries `// @overrideable`, and the implementor may replace the whole file. Regenerate this list with
-`just overrideable-list`.
+Generated files that contain generic items this extractor cannot turn into an object-safe trait. Each
+generated file carries `// @overrideable`, and the implementor may replace the whole file. Regenerate this
+list with `just overrideable-list`.
 
 <!-- overrideable:begin -->
 - `tokio-util/src/sync/cancellation_token.rs` — generic struct, generic impl, generic method
 - `tokio-util/src/task/spawn_pinned.rs` — generic method
 - `tokio-util/src/task/task_tracker.rs` — generic struct, generic impl, generic method
-- `tokio/src/net/tcp/listener.rs` — generic method
-- `tokio/src/net/tcp/split_owned.rs` — generic method
-- `tokio/src/net/tcp/stream.rs` — generic method
-- `tokio/src/net/udp.rs` — generic method
-- `tokio/src/net/unix/datagram/socket.rs` — generic method
-- `tokio/src/net/unix/listener.rs` — generic method
-- `tokio/src/net/unix/pipe.rs` — generic method
-- `tokio/src/net/unix/split_owned.rs` — generic method
-- `tokio/src/net/unix/stream.rs` — generic method
-- `tokio/src/runtime/builder.rs` — generic method
-- `tokio/src/runtime/event_loop/mod.rs` — generic struct, generic impl, generic method
-- `tokio/src/runtime/handle.rs` — generic struct, generic method
-- `tokio/src/runtime/local_runtime/runtime.rs` — generic method
-- `tokio/src/runtime/mod.rs` — generic struct, generic impl, generic method
-- `tokio/src/runtime/runtime.rs` — generic method
-- `tokio/src/runtime/task/mod.rs` — generic struct, generic impl, generic method
-- `tokio/src/runtime/task/trace/mod.rs` — generic struct, generic impl, generic method
-- `tokio/src/sync/notify.rs` — generic struct, generic impl, generic method
-- `tokio/src/sync/semaphore.rs` — generic struct, generic impl
-- `tokio/src/task/local.rs` — generic struct, generic impl, generic method
-- `tokio/src/task/task_local.rs` — generic struct, generic impl, generic method
 <!-- overrideable:end -->
 
 ## Skipped methods
 
 Methods `scripts/extract.py` reports as skipped are not generated; they are handled manually rather than by extending
 the extractor for individual cases. The extractor report
-(`just extract-report vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src`, or `just generate` with
+(`just extract-report vendor/tokio-util/src vendor/tokio-rustls/src`, or `just generate` with
 `--report`) is the working list, and `docs/TODO.md` tracks the remaining totals.
 
-The current extraction reports 370 skipped methods for `tokio`, 32 for `tokio-util` and 3 for `tokio-rustls`. Reasons
+The current extraction reports 32 skipped methods for `tokio-util` and 3 for `tokio-rustls`. Reasons
 include associated functions without a receiver, generic/async methods in legacy mode, signature types the
 extractor cannot resolve, and the three `tokio-rustls` server items listed above. Some traits and wrappers in the
-generated API are therefore smaller than their upstream counterparts (for example, several `tokio` traits are not
-extracted at all in legacy mode; `tokio::io` re-exports `std::io` items and only the `util` wrappers that were
-extracted).
+generated API are therefore smaller than their upstream counterparts.
 
 ## Limitations and current coverage
 
 - Runtime behavior is not implemented. Generated `<Name>Impl` methods delegate to implementor traits; generated
   trait impls and free functions in `tokio-rustls` are `unimplemented!()` stubs.
-- `tokio` and `tokio-util` use legacy extraction: only non-generic public braced/tuple-compatible structs and
+- `tokio-util` uses legacy extraction: only non-generic public braced/tuple-compatible structs and
   inherent instance methods supported by the extractor are shimmed. Generic items and skipped methods are listed
   above; enums, type aliases, traits, associated functions and async methods are not extracted.
 - `tokio-rustls` uses advanced extraction for generic/tuple structs, generic methods, trait impls and free
@@ -429,7 +382,7 @@ extractor takes from each upstream file:
 
 ```sh
 just vendor-sync
-just extract-report vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src
+just extract-report vendor/tokio-util/src vendor/tokio-rustls/src
 ```
 
 Generated source under `<crate>/src/` is never edited by hand: change `scripts/extract.py`, run `just generate`, and

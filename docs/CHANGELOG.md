@@ -7,6 +7,15 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+### Changed
+
+- The method-extraction example is `scripts/extraction_example.rs`; it was `tokio/src/examples/extraction.rs`.
+
+### Removed
+
+- The generated package `tokio` (`tokio/`), a skeleton without behavior: a runtime brings the package of that name, on `core/` (`docs/QA.md`, S13). The generator and its lists
+  cover `tokio-util` and `tokio-rustls`. Whoever patched `tokio` to this repository patches it to the runtime's crate.
+
 ## [v1.1.0] - 2026-12-29
 
 ### Added
@@ -95,6 +104,7 @@ both the workspace's history and the project changelog for tags.
 
 ## Retired decisions
 
+- S2 (2026-12-29): the package is named `tokio` at `1.55.1+shim.0` — retired because the user decided to remove the generated `tokio/`; replaced by S13.
 - S4 (2026-12-29): `scripts/extract.py generate` produces the single `tokio` crate source under root `src/` — retired because one generated tree is not enough for three patched packages; replaced by S5, which generates one member crate per upstream crate in the workspace.
 - S3 (2026-12-29): extraction emits one `<Name>Impl` trait per struct and leaves generic items `@overrideable` — retired because the user decided generic items are shimmed too and every method of `tokio-rustls/src/client.rs` must be extracted with matching signatures; replaced by S7, which shims generic structs/methods and trait impls in advanced mode.
 - S5 (2026-12-29): `scripts/extract.py generate` produces each member crate from public braced non-generic structs and leaves generic items overrideable — retired because S7 adds generic/tuple structs, generic methods, trait impls and placeholder types for `tokio-rustls` while keeping legacy extraction for `tokio` and `tokio-util`.

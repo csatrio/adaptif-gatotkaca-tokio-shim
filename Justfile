@@ -226,11 +226,11 @@ vendor-self-test:
 check-extract:
     python3 -I scripts/extract.py self-test
 
-# The generated shim crate sources under tokio/, tokio-util/ and tokio-rustls/ match the extractor's output.
+# The generated shim crate sources under tokio-util/ and tokio-rustls/ match the extractor's output.
 check-generated:
     python3 -I scripts/extract.py check-generated
 
-# Regenerate the shim crate sources under tokio/, tokio-util/ and tokio-rustls/ from the vendored source.
+# Regenerate the shim crate sources under tokio-util/ and tokio-rustls/ from the vendored source.
 generate:
     python3 -I scripts/extract.py generate
 
@@ -240,7 +240,7 @@ extract-report *paths:
 
 # Regenerate the Overrideable files list in README.md from the vendored sources.
 overrideable-list:
-    python3 -I scripts/extract.py overrideable vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src --readme README.md
+    python3 -I scripts/extract.py overrideable vendor/tokio-util/src vendor/tokio-rustls/src --readme README.md
 
 # The done gate: run before declaring work finished.
 verify: check test

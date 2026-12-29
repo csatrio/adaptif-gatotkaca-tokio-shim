@@ -4,8 +4,6 @@ The generated shim sources are extracted from the upstream crates below, and `co
 
 - `core/` holds files of tokio 1.55.1 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio Contributors, under the MIT license in
   `core/LICENSE-MIT`. `scripts/core.py` lists them.
-- `tokio/` is extracted from tokio 1.55.1 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio Contributors,
-  under the MIT license.
 - `tokio-util/` is extracted from tokio-util 0.7.20 (<https://github.com/tokio-rs/tokio>), Copyright (c) Tokio
   Contributors, under the MIT license.
 - `tokio-rustls/` is extracted from tokio-rustls 0.26.6 (<https://github.com/rustls/tokio-rustls>), Copyright (c) 2017
