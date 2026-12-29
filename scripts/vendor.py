@@ -5,8 +5,7 @@ The upstream source is pinned by crate name and version. It is found, in order, 
 `$VENDOR_SOURCE`, from cargo's registry source cache, from this repository's `target/vendor-cache/`, and only for
 `sync` (unless `--offline`) from crates.io. `vendor/` is not tracked in git; `sync` creates the `vendor/` directory
 and `vendor/<crate>/` when they are missing. Every vendored file is copied byte for byte and recorded in
-`vendor/<crate>/MANIFEST.toml` with its sha256 and status (`verbatim` now; the manifest leaves room for `patched`,
-`own` and `extracted` once the extraction pass writes files).
+`vendor/<crate>/MANIFEST.toml` with its sha256 and status (`verbatim`).
 
 Commands, run from anywhere with `python3 -I scripts/vendor.py`:
   sync [crate] [--source DIR] [--offline] copy pinned upstream source(s) into vendor/<crate>/ and write the manifest
@@ -31,7 +30,7 @@ from pathlib import Path, PurePosixPath
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST_NAME = "MANIFEST.toml"
 MANIFEST_FORMAT = 1
-ALLOWED_STATUSES = ("verbatim", "patched", "own", "extracted")
+ALLOWED_STATUSES = ("verbatim",)
 
 
 @dataclass(frozen=True)

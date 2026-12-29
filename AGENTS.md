@@ -96,7 +96,6 @@ done directly.
   three crates are compared with.
 - `scripts/format_hook.sh`: formats one `.rs` file with `rustfmt.toml`; reached by `just format-file <file>`.
 - `scripts/vendor.py`: syncs `vendor/<crate>/` from a pinned upstream release, writes its hash manifest and checks it.
-- `scripts/extract.py`, `scripts/extraction_example.rs`: the generator of the former skeletons. It writes into no crate (`docs/TODO.md`).
 - `temporary_planning/`: work plans, untracked by git.
 - `Justfile`: all recipes (`build`, `fmt`, `check`, `test`, `verify`, `format-file`, shell and watch recipes).
 - `rustfmt.toml`, `rust-toolchain.toml`: Rust formatter and pinned toolchain configuration.
@@ -171,8 +170,6 @@ repository has such tests.
 | Verify vendored files against their manifest | `just check-vendor` |
 | Sync pinned upstream sources (all crates without an argument) | `just vendor-sync [crate]` |
 | Vendor script self-test | `just vendor-self-test` |
-| Extractor self-test (in the gate) | `just check-extract` |
-| Report extraction for files or folders | `just extract-report <path>...` |
 | Compare the copies with upstream's | `just check-copies` |
 | Lint each feature or provider alone | `just check-core`, `just check-util`, `just check-rustls` |
 | **Done gate, before declaring work finished** | `just verify` |

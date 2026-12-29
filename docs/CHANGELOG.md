@@ -7,6 +7,8 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+## [v2.0.0] - 2026-12-30
+
 ### Added
 
 - `core/`: tokio's macros `select!`, `join!`, `try_join!`, `#[main]` and `#[test]` by the new feature `macros`, and `task_local!` with `task::LocalKey` and `task::futures` by `rt`
@@ -25,8 +27,7 @@ both the workspace's history and the project changelog for tags.
 - `core/`: the feature `rt` depends on `pin-project-lite`.
 - **Breaking** for a runtime: `CoopImpl::may_block`, `HandleImpl::{block_on, spawn_mandatory_blocking}`, `NetImpl::open_tcp`, `poll_accept` of both listeners, `ttl` and `set_ttl` of `TcpListenerImpl` and
   `UdpSocketImpl::poll_writable` are new and required, and sockets have to be `AsFd` or `AsSocket`. `FsImpl` is gone (S17).
-- `scripts/copies.py` was `scripts/core.py`, and checks all three crates (`just check-copies`). `scripts/extract.py` writes into no crate any more.
-- The method-extraction example is `scripts/extraction_example.rs`; it was `tokio/src/examples/extraction.rs`.
+- `scripts/copies.py` was `scripts/core.py`, and checks all three crates (`just check-copies`).
 
 ### Fixed
 
@@ -36,8 +37,8 @@ both the workspace's history and the project changelog for tags.
 ### Removed
 
 - The generated skeletons in `tokio-util/` and `tokio-rustls/`, with `just generate`, `check-generated` and `overrideable-list`.
-- The generated package `tokio` (`tokio/`), a skeleton without behavior: a runtime brings the package of that name, on `core/` (`docs/QA.md`, S13). The generator and its lists
-  cover `tokio-util` and `tokio-rustls`. Whoever patched `tokio` to this repository patches it to the runtime's crate.
+- The generator itself: `scripts/extract.py` with its example, `just check-extract` and `just extract-report`. Nothing here is generated any more (S15).
+- The generated package `tokio` (`tokio/`), a skeleton without behavior: a runtime brings the package of that name, on `core/` (`docs/QA.md`, S13). Whoever patched `tokio` to this repository patches it to the runtime's crate.
 
 ## [v1.1.0] - 2026-12-29
 

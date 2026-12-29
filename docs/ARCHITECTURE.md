@@ -35,7 +35,6 @@ application ──> tokio-util, tokio-rustls ──> tokio (the runtime's, or th
 - `Cargo.toml`: the virtual workspace. `[workspace.dependencies]` names the real `tokio`, which is the backend here.
 - `vendor/<crate>/`: upstream's sources, verbatim: tokio 1.55.1, tokio-util 0.7.20 and tokio-rustls 0.26.6, each with a `MANIFEST.toml` of hashes. Not tracked by git.
 - `scripts/vendor.py`: fetches those, and checks them. `scripts/copies.py`: which files of the three crates are upstream's, and that they still are.
-- `scripts/extract.py`, `scripts/extraction_example.rs`: the generator of the former skeletons. It writes into no crate (`TODO.md`).
 - `scripts/format_hook.sh`: formats one `.rs` file of ours.
 - `Justfile`: the recipes.
 

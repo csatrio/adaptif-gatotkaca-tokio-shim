@@ -25,7 +25,7 @@ fmt: fmt-shell
     rustfmt {{ own_files }}
 
 # Format check and lint. Writes no source.
-check: check-shell check-vendor check-extract check-copies check-core check-util check-rustls
+check: check-shell check-vendor check-copies check-core check-util check-rustls
     cargo fmt -p adaptif-gatotkaca-tokio-shim -- --check -l
     rustfmt --check -l {{ own_files }}
 
@@ -250,14 +250,6 @@ vendor-sync crate="":
 # The vendor script's own tests.
 vendor-self-test:
     python3 -I scripts/vendor.py self-test
-
-# The extractor's own tests: parses a fixture, emits the wrapper, compiles and runs it with rustc.
-check-extract:
-    python3 -I scripts/extract.py self-test
-
-# Report what the extractor would take from source files or directories.
-extract-report *paths:
-    python3 -I scripts/extract.py report {{ paths }}
 
 # The done gate: run before declaring work finished.
 verify: check test
