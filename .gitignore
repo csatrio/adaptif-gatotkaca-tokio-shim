@@ -1,0 +1,15 @@
+# Build output
+target/
+
+# Editor and OS files
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Local agent settings and secrets
+.claude/settings.local.json
+.env
+
+# Work plans: local only, never tracked (AGENTS.md, "Plans")
+/temporary_planning/

@@ -1,0 +1,17 @@
+[package]
+name = "adaptif-gatotkaca-tokio-shim"
+description = "A shim for tokio, tokio-rustls and tokio-util"
+version = "0.1.0"
+edition = "2024"
+repository = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim"
+
+[lib]
+path = "src/lib.rs"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
