@@ -48,6 +48,9 @@ both the workspace's history and the project changelog for tags.
 
 ### Changed
 
+- `README.md` documents each shim crate's Cargo features and generated surface, Git/path patching and why crates.io
+  cannot provide drop-in transitive replacement, implementing the `<Name>Impl` traits with examples, the
+  `tokio-rustls` erasure/placeholder/stub details, skipped methods and current limitations.
 - `README.md` and `docs/TODO.md` record that methods reported skipped by the extractor are handled manually rather than
   by extending the extractor (`docs/QA.md`, S8).
 - `scripts/extract.py` advanced extraction mode for `tokio-rustls`: public generic and tuple structs, generic
