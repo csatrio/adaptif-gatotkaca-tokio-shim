@@ -28,6 +28,8 @@ through `[patch.crates-io]`, without behavior yet.
     the objects are associated types (`TcpStreamImpl`, `UdpSocketImpl`, `JoinHandleImpl`, ...).
   - `bind.rs`: `tokio!` writes the modules `fs`, `io`, `net`, `runtime`, `sync`, `task` and `time` in the crate that calls it: aliases such as
     `type TcpStream = net::TcpStream<Backend>`, and functions that name the backend.
+  - `macros/`: `select!`, `join!` and `try_join!`, tokio's files, with what they expand to in `support.rs` and `future/maybe_done.rs`. `task_local!` is in
+    `task/task_local.rs`. `#[main]`, `#[test]` and two helpers of `select!` are those of the crate `tokio-macros`. `tokio!` exports them all.
   - `task/coop.rs`: the budget, four functions that `coop!` defines and the linker finds.
   - `io/`, `time/error.rs` and `time/instant.rs`: tokio's files. `time/interval.rs` and `time/timeout.rs`: tokio's, made generic.
   - `sync/`: written here, on std's locks. `net/`, `runtime/`, `task/`, `fs.rs`, `time/sleep.rs`: written here, over the traits.
@@ -83,8 +85,8 @@ keep upstream receivers.
 
 ## Dependencies
 
-`core/` depends on `bytes` and `pin-project-lite`, by feature (`QA.md`, S10); the generated crates on nothing. The dependency feature set the shim must serve is
-recorded in `QA.md` (S1); `core/` declares `fs`, `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`; `tokio-util`
+`core/` depends on `bytes`, `pin-project-lite` (`QA.md`, S10) and `tokio-macros` (S14), each by feature; the generated crates on nothing. The dependency feature set the shim must serve is
+recorded in `QA.md` (S1); `core/` declares `fs`, `io-util`, `macros`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`; `tokio-util`
 declares `rt` and `tokio-rustls` `ring` (both empty, `default = []`).
 
 ## Build and run

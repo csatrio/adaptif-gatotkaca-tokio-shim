@@ -17,13 +17,16 @@ IO_UTIL = """async_buf_read_ext async_read_ext async_seek_ext async_write_ext bu
 copy_bidirectional copy_buf empty fill_buf flush lines mem mod read read_buf read_exact read_int read_line read_to_end read_to_string
 read_until repeat shutdown sink split take vec_with_initialized write write_all write_all_buf write_buf write_int write_vectored"""
 FILES = [
+    "future/maybe_done.rs",
+    *(f"macros/{name}.rs" for name in ("join", "select", "try_join")),
+    "task/task_local.rs",
     *(f"io/{name}.rs" for name in IO.split()),
     *(f"io/util/{name}.rs" for name in IO_UTIL.split()),
     "time/error.rs",
     "time/instant.rs",
 ]
-# Changed on purpose: they are generic over the runtime.
-PATCHED = ["time/interval.rs", "time/timeout.rs"]
+# Changed on purpose: generic over the runtime, or without its context.
+PATCHED = ["macros/support.rs", "time/interval.rs", "time/timeout.rs"]
 
 
 def sync():

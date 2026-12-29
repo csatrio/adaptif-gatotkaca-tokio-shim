@@ -74,6 +74,12 @@ pub fn poll_proceed(cx: &mut Context<'_>) -> Poll<RestoreOnPending> {
     __adaptif_gatotkaca_tokio_shim_0_1_poll_proceed(cx).map(|()| RestoreOnPending { progress: Cell::new(false), _thread: PhantomData })
 }
 
+/// Ready if the task has budget left, of which it takes nothing. Otherwise the task is woken again and `Pending` returned.
+#[cfg(feature = "macros")]
+pub(crate) fn poll_budget_available(cx: &mut Context<'_>) -> Poll<()> {
+    if has_budget_remaining() { Poll::Ready(()) } else { __adaptif_gatotkaca_tokio_shim_0_1_poll_proceed(cx) }
+}
+
 /// Whether the task has budget left. `true` outside a task.
 pub fn has_budget_remaining() -> bool {
     __adaptif_gatotkaca_tokio_shim_0_1_has_remaining()

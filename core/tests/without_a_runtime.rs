@@ -3,77 +3,16 @@
 #![cfg(all(feature = "io-util", feature = "sync"))]
 #![allow(clippy::unwrap_used, reason = "in a test, a missing value is the failure")]
 
-use std::cell::Cell;
-use std::pin::pin;
-use std::sync::Arc;
-use std::task::{Context, Poll, Wake, Waker};
-use std::thread::{self, Thread};
+mod support;
 
-use adaptif_gatotkaca_tokio_shim::backend::CoopImpl;
+use std::sync::Arc;
+use std::task::Poll;
+use std::thread;
+
 use adaptif_gatotkaca_tokio_shim::io::{AsyncReadExt, AsyncWriteExt, duplex};
 use adaptif_gatotkaca_tokio_shim::sync::{Semaphore, mpsc, oneshot};
 use adaptif_gatotkaca_tokio_shim::task::coop;
-
-thread_local! {
-    /// What this thread's poll has left. `None`: no limit.
-    static LEFT: Cell<Option<u32>> = const { Cell::new(None) };
-}
-
-struct Budget;
-
-impl CoopImpl for Budget {
-    fn poll_proceed(cx: &mut Context<'_>) -> Poll<()> {
-        match LEFT.get() {
-            None => Poll::Ready(()),
-            Some(0) => {
-                cx.waker().wake_by_ref();
-                Poll::Pending
-            }
-            Some(left) => {
-                LEFT.set(Some(left - 1));
-                Poll::Ready(())
-            }
-        }
-    }
-
-    fn give_back() {
-        LEFT.set(LEFT.get().map(|left| left + 1));
-    }
-
-    fn has_remaining() -> bool {
-        LEFT.get() != Some(0)
-    }
-
-    fn without(poll: &mut dyn FnMut()) {
-        let left = LEFT.replace(None);
-        poll();
-        LEFT.set(left);
-    }
-}
-
-adaptif_gatotkaca_tokio_shim::coop!(Budget);
-
-struct Unpark(Thread);
-
-impl Wake for Unpark {
-    fn wake(self: Arc<Self>) {
-        self.0.unpark();
-    }
-}
-
-fn block_on<F: Future>(future: F) -> F::Output {
-    let (mut future, waker) = (pin!(future), Waker::from(Arc::new(Unpark(thread::current()))));
-    loop {
-        match future.as_mut().poll(&mut Context::from_waker(&waker)) {
-            Poll::Ready(output) => return output,
-            Poll::Pending => thread::park(),
-        }
-    }
-}
-
-fn poll_once<F: Future>(future: F) -> Poll<F::Output> {
-    pin!(future).poll(&mut Context::from_waker(Waker::noop()))
-}
+use support::{LEFT, block_on, poll_once};
 
 #[test]
 fn channels_join_two_threads() {

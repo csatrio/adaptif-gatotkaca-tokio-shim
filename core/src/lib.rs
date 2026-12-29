@@ -16,8 +16,11 @@
 //! What is not here is an error of the compiler, not a surprise at run time. Files that are copies of tokio's are listed in `scripts/core.py`.
 
 #[macro_use]
-mod macros;
+#[doc(hidden)]
+pub mod macros;
 mod bind;
+#[cfg(feature = "macros")]
+mod future;
 mod loom;
 mod trace;
 mod util;
@@ -35,6 +38,11 @@ pub mod sync;
 pub mod task;
 #[cfg(feature = "time")]
 pub mod time;
+
+/// `select!` looks for these two here.
+#[cfg(feature = "macros")]
+#[doc(hidden)]
+pub use tokio_macros::{select_priv_clean_pattern, select_priv_declare_output_enum};
 
 /// Used by the tests in tokio's files.
 #[cfg(all(test, feature = "io-util"))]

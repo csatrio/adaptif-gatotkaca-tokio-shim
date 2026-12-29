@@ -12,6 +12,14 @@ macro_rules! tokio {
         #[cfg(feature = "rt")]
         pub use task::spawn;
         pub use $crate::pin;
+        #[cfg(feature = "rt")]
+        pub use $crate::task_local;
+        #[cfg(feature = "macros")]
+        pub use $crate::{
+            join,
+            macros::{main, test},
+            select, try_join,
+        };
 
         /// Files, for reading.
         #[cfg(feature = "fs")]
@@ -71,7 +79,7 @@ macro_rules! tokio {
         /// The runtime.
         #[cfg(feature = "rt")]
         pub mod runtime {
-            pub use $crate::runtime::{Id, RuntimeFlavor, TryCurrentError};
+            pub use $crate::runtime::{Id, LocalOptions, RuntimeFlavor, TryCurrentError};
 
             /// A runtime.
             pub type Runtime = $crate::runtime::Runtime<$backend>;
@@ -108,7 +116,7 @@ macro_rules! tokio {
             }
 
             #[cfg(feature = "rt")]
-            pub use $crate::task::{Id, JoinError, consume_budget, unconstrained, yield_now};
+            pub use $crate::task::{Id, JoinError, LocalKey, consume_budget, futures, unconstrained, yield_now};
 
             /// Awaits a task.
             #[cfg(feature = "rt")]

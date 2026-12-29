@@ -300,10 +300,11 @@ Rust is the only language and lives in the workspace at the root, so these rules
   check-vendor` is in `just check` and fails on drift.
 - `core/`: tokio's own files stay equal to those of `vendor/tokio`. One that must differ goes into `PATCHED` of `scripts/core.py`, with a `// shim:` comment. They are not
   formatted: `#[rustfmt::skip]` at their `mod`. Unsafe code is only in them and in `task/coop.rs`; every other module forbids it.
+- `syn` is 3 in the whole workspace, and no other version of it (`docs/QA.md`, S14); `just check-core` looks.
 - `core/`: no waker is called and no value of the caller's is dropped under a lock (`sync/`). Never add an item that compiles and does nothing or something else: a missing
   one is an error of the compiler, which is wanted. It names no runtime, and depends on none.
 - A change to `core/` is tested on a runtime too: `just test-tokio` and `just test-web` in `~/rust-dev/adaptif-gatotkaca-snap`.
-- No vendored struct keeps an upstream dependency (of the generated crates; `core/` has `bytes` and `pin-project-lite`, S10): generated structs carry no field, parameter or return type from
+- No vendored struct keeps an upstream dependency (of the generated crates; `core/` has `bytes`, `pin-project-lite` and `tokio-macros`, S10 and S14): generated structs carry no field, parameter or return type from
   `tokio`, `tokio-rustls`, `tokio-util`, a TLS provider or another crate brought only by an upstream implementation
   detail. Those dependencies are replaced by the extracted structs and traits the implementor implements, and no
   member `Cargo.toml` declares any of them either.

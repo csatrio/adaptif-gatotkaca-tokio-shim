@@ -207,12 +207,15 @@ check-vendor:
     python3 -I scripts/vendor.py check
 
 # `core/`: tokio's files in it are tokio's, and it is free of warnings with each of its features alone and with all.
+# `syn` is 3 and no other in the whole workspace (docs/QA.md, S14).
 check-core:
     python3 -I scripts/core.py check
-    for features in "" fs io-util net rt rt-multi-thread sync time; do \
+    for features in "" fs io-util macros macros,rt net rt rt-multi-thread sync time; do \
         cargo clippy -q -p adaptif-gatotkaca-tokio-shim --features "$features" --message-format=short -- -D warnings; \
     done
     cargo clippy -q -p adaptif-gatotkaca-tokio-shim --all-features --all-targets --message-format=short -- -D warnings
+    @syn="$(cargo tree --workspace --all-features --target all -e all --prefix none -f '{p}' | grep -E '^syn v' | cut -d' ' -f2 | sort -u)"; \
+        [[ "$syn" == v3.* && "$syn" != *$'\n'* ]] || { echo "FAIL  syn is not 3 alone, but: ${syn:-none}"; exit 1; }
 
 # Copy the pinned upstream source(s) into vendor/<crate>/ (all crates without an argument) and rewrite the manifests.
 vendor-sync crate="":

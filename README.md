@@ -17,11 +17,15 @@ A runtime brings a crate named `tokio` that applications patch in. In it one typ
 adaptif_gatotkaca_tokio_shim::tokio!(crate::Backend);
 ```
 
-`tokio-shim/` of [adaptif-gatotkaca-snap](https://github.com/csatrio/adaptif-gatotkaca-snap) is the example, some 500 lines. On it pass 397 of tokio's own
+`tokio-shim/` of [adaptif-gatotkaca-snap](https://github.com/csatrio/adaptif-gatotkaca-snap) is the example, some 500 lines. On it pass 498 of tokio's own
 tests and the test suite of `gatotkaca-web`. An application then needs only `[patch.crates-io] tokio = ...`, and no call at its start.
 
 Calls are dispatched statically: nothing is boxed for a socket or a timer, and dropping a socket closes it. The budget that `mpsc` or `duplex` take from is joined by the
-linker, since they have no runtime in their type; a program without one does not link. There are no macros but `pin!`, and what is missing is an error of the compiler.
+linker, since they have no runtime in their type; a program without one does not link. What is missing is an error of the compiler.
+
+tokio's macros are all here, by tokio's features: `pin!` always, `task_local!` with `rt`, and with `macros` `select!`, `join!`, `try_join!`, `#[tokio::main]` and
+`#[tokio::test]`. The crate `tokio` of the runtime declares the feature `macros` and passes it on. Of the options of the two attributes, `flavor`, `worker_threads`
+and `crate` work; `start_paused`, `unhandled_panic` and `name` need what no runtime brings here. `macros` compiles `tokio-macros` and `syn` 3, and nothing does without it.
 
 The rest of this document is about the two generated packages, which are still skeletons. With `tokio` of a runtime, applications use the real `tokio-util` and
 `tokio-rustls`.

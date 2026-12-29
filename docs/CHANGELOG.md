@@ -7,8 +7,16 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+### Added
+
+- `core/`: tokio's macros `select!`, `join!`, `try_join!`, `#[main]` and `#[test]` by the new feature `macros`, and `task_local!` with `task::LocalKey` and `task::futures` by `rt`
+  (`docs/QA.md`, S14). `tokio!` exports them if the crate that calls it declares `macros`.
+- `core/`: `runtime::LocalOptions` and `Builder::build_local`, which `flavor = "local"` calls.
+- `just check-core` fails if the workspace has another `syn` than 3.
+
 ### Changed
 
+- `core/`: the feature `rt` depends on `pin-project-lite`.
 - The method-extraction example is `scripts/extraction_example.rs`; it was `tokio/src/examples/extraction.rs`.
 
 ### Removed

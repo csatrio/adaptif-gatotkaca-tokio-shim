@@ -125,6 +125,14 @@ impl<B: HandleImpl> fmt::Debug for Runtime<B> {
     }
 }
 
+/// Settings of a [`LocalRuntime`] alone, of which there are none yet.
+#[derive(Default, Debug)]
+#[non_exhaustive]
+pub struct LocalOptions {
+    /// Not `Send`, as tokio's.
+    _thread: PhantomData<*mut u8>,
+}
+
 /// A runtime of one thread, whose tasks need not be `Send`. It stays on the thread that made it.
 #[derive(Debug)]
 pub struct LocalRuntime<B: HandleImpl> {
@@ -139,7 +147,11 @@ impl<B: HandleImpl> LocalRuntime<B> {
     ///
     /// The system's error if it refuses a thread.
     pub fn new() -> io::Result<Self> {
-        Ok(Self { runtime: Builder::new_current_thread().enable_all().build()?, _thread: PhantomData })
+        Builder::new_current_thread().enable_all().build_local(LocalOptions::default())
+    }
+
+    fn of(runtime: Runtime<B>) -> Self {
+        Self { runtime, _thread: PhantomData }
     }
 
     /// A handle that spawns work here from any thread.

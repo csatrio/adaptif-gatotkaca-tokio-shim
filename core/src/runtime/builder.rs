@@ -4,7 +4,7 @@ use std::io;
 use std::marker::PhantomData;
 use std::num::NonZeroUsize;
 
-use super::Runtime;
+use super::{LocalOptions, LocalRuntime, Runtime};
 use crate::backend::{HandleImpl, RuntimeConfig, RuntimeImpl};
 
 /// Builds a [`Runtime`].
@@ -66,5 +66,20 @@ impl<B: HandleImpl> Builder<B> {
     /// The system's error if it refuses a thread.
     pub fn build(&mut self) -> io::Result<Runtime<B>> {
         B::Runtime::build(&self.config).map(Runtime::from_backend)
+    }
+
+    /// The runtime, for the calling thread alone.
+    ///
+    /// # Errors
+    ///
+    /// The system's error if it refuses a thread.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a runtime whose tasks run on a pool.
+    #[track_caller]
+    pub fn build_local(&mut self, _options: LocalOptions) -> io::Result<LocalRuntime<B>> {
+        assert!(self.config.current_thread, "multi_thread is not supported for LocalRuntime");
+        self.build().map(LocalRuntime::of)
     }
 }

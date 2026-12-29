@@ -7,6 +7,9 @@ mod error;
 mod join;
 #[cfg(feature = "rt")]
 mod spawn;
+#[cfg(feature = "rt")]
+#[rustfmt::skip]
+mod task_local;
 
 #[cfg(feature = "rt")]
 pub use {
@@ -14,7 +17,14 @@ pub use {
     error::JoinError,
     join::{AbortHandle, Id, JoinHandle},
     spawn::{LocalSet, block_in_place, spawn, spawn_blocking, spawn_local, yield_now},
+    task_local::LocalKey,
 };
+
+/// The futures of this module.
+#[cfg(feature = "rt")]
+pub mod futures {
+    pub use super::task_local::TaskLocalFuture;
+}
 
 /// The output of a task whose panic or cancellation is an error of the operation it did.
 #[cfg(any(feature = "net", feature = "fs"))]
