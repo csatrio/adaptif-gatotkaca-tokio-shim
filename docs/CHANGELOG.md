@@ -2,8 +2,8 @@
 
 Every change a tag or release carries, newest first. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 with the version as the git tag. An entry is written before the tag is created (`AGENTS.md`, "Rules"), in the same
-commit as the change it describes. Because the repository has one crate and flat documents, this file holds both the
-crate's history and the project changelog for tags.
+commit as the change it describes. Because the repository is one Cargo workspace with flat documents, this file holds
+both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
@@ -32,7 +32,31 @@ crate's history and the project changelog for tags.
 - `tests/generated_smoke.rs`: verifies the generated crate exports its core public types.
 - `Cargo.toml`: declares empty features `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`.
 - `.gitignore`: ignores Python caches and environments.
+- Cargo workspace at the repository root with three member crates: `tokio/` (the existing crate moved from the root
+  `Cargo.toml`, `src/` and `tests/`), `tokio-util/` (`0.7.20+shim.0`) and `tokio-rustls/` (`0.26.6+shim.0`), sharing
+  `[workspace.package]` and `[workspace.lints]`.
+- Upstream `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 vendored verbatim under `vendor/tokio-util/` and
+  `vendor/tokio-rustls/` (`scripts/vendor.py` `CRATES` entries, `just check-vendor` covers all three).
+- `scripts/extract.py` generates all three crates into their member directories for the target features on Linux:
+  `tokio-util/src/lib.rs`, `sync/`, `task/` (8 files; 37 methods skipped) and `tokio-rustls/src/lib.rs`, `client.rs`,
+  `server.rs` (3 files; 8 methods skipped), with crate-root public re-exports preserved (`tokio_rustls::TlsConnector`,
+  `tokio_rustls::TlsAcceptor`). `just generate` and `just check-generated` cover all three crates.
+- `tokio-util/tests/generated_smoke.rs` and `tokio-rustls/tests/generated_smoke.rs` check the new crates' public type
+  paths.
+- `README.md` patch table shows the three path packages; the Overrideable files list now covers generated files of all
+  three crates (26 files) and only files the extractor actually emits.
+
+### Changed
+
+- The repository root is a virtual workspace manifest; the `tokio` package manifest is at `tokio/Cargo.toml` and the
+  package features unchanged (`default = []`; `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`). The new
+  crates declare `default = []` and only their target feature (`rt`, `ring`), with no dependencies.
+- `scripts/vendor.py` and `scripts/extract.py` know crate names `tokio`, `tokio-util` and `tokio-rustls`; the
+  extractor's forbidden-dependency guard also blocks the upstream utility crates (`bytes`, `futures-*`, `slab`,
+  `hashbrown`, `rustls_pki_types`, `tower_service`).
+- Crate-root re-exports emitted in generated `lib.rs` come only from upstream `pub use`; `pub(crate) use` stays an
+  internal re-export for module path resolution.
 
 ## Retired decisions
 
-None yet.
+- S4 (2026-12-29): `scripts/extract.py generate` produces the single `tokio` crate source under root `src/` — retired because one generated tree is not enough for three patched packages; replaced by S5, which generates one member crate per upstream crate in the workspace.

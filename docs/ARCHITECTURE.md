@@ -1,49 +1,64 @@
 # Architecture
 
-Status: upstream tokio 1.55.1 is vendored and the extractor generated the crate source under `src/` (50 files for the
-target features on Linux); the crate compiles, but runtime behavior and the methods/items the extractor cannot shim
-yet are not implemented.
+Status: upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored and the extractor
+generated the three shim crates under `tokio/`, `tokio-util/` and `tokio-rustls/` (50, 8 and 3 files respectively for
+the target features on Linux); the crates compile, but runtime behavior and the methods/items the extractor cannot
+shim yet are not implemented.
 
-Scope: the entire single crate `tokio` (the package name for `adaptif-gatotkaca-tokio-shim`; `Cargo.toml`, `src/`),
-and the vendored upstream snapshot under `vendor/tokio/`. The repository has one language and one crate, so this
-document covers all code in the repository.
+Scope: the Cargo workspace at the repository root with crate `tokio` (`tokio/Cargo.toml`, `tokio/src/`), crate
+`tokio-util` (`tokio-util/Cargo.toml`, `tokio-util/src/`), crate `tokio-rustls` (`tokio-rustls/Cargo.toml`,
+`tokio-rustls/src/`), and the vendored upstream snapshots under `vendor/tokio/`, `vendor/tokio-util/` and
+`vendor/tokio-rustls/`. The repository has one language, so this document covers all code in the repository.
 
-What this document holds: how the crate is built as it is now, and nothing of how it got there (that is
+What this document holds: how the crates are built as they are now, and nothing of how they got there (that is
 `CHANGELOG.md`). Update it in the same change as the code it describes. Design decisions go in `QA.md`; crashes, hangs
 and surprises go in `GOTCHAS.md`.
 
 ## Purpose
 
-`tokio` (package `adaptif-gatotkaca-tokio-shim`) shims `tokio`, `tokio-rustls` and `tokio-util` for the target
-dependency feature set in `QA.md` (S1). No shim API is implemented yet.
+The workspace shims `tokio`, `tokio-rustls` and `tokio-util` for the target dependency feature set in `QA.md` (S1).
+Each package is a drop-in path replacement for its registry crate through `[patch.crates-io]`; no shim behavior is
+implemented yet.
 
 ## Structure
 
-- `Cargo.toml`: the package manifest named `tokio`, the `[lib]` entry and the `[lints]` table.
-- `src/`: generated crate source mirroring the vendored tokio module tree for the target dependency features
-  (`io-util`, `net`, `rt-multi-thread`, `time`, and `sync` requested transitively by `tokio-util`) on Linux.
-  `src/lib.rs` and the module files are generated; `src/GENERATED.toml` records each generated file's hash.
-  Generated files contain `<Name>Impl` traits, `<Name>` wrappers holding `&'static dyn <Name>Impl`, `construct`
-  constructors and `#[inline]` delegating methods; they preserve `pub use` re-exports that target generated structs.
-- `src/examples/extraction.rs`: the hand-written method-extraction example the generator follows.
-- `tests/generated_smoke.rs`: checks the core public type paths are exported by the generated crate.
-- `vendor/tokio/`: verbatim snapshot of upstream tokio 1.55.1 (`src/`, `Cargo.toml.orig`, `LICENSE`) and
-  `MANIFEST.toml` with every file's status and sha256.
-- `scripts/vendor.py`: syncs the pinned upstream crate into `vendor/<crate>/`, writes and checks the manifest.
-- `scripts/extract.py`: parses vendored files, extracts supported inherent instance methods into a
-  `<Name>Impl: Send + Sync` trait with `&self` receivers, and emits a `<Name>` wrapper holding
-  `&'static dyn <Name>Impl` with `construct` and delegating methods that preserve upstream visibility and signatures.
-  Files with generic items are marked `// @overrideable` and listed in `README.md`, "Overrideable files".
+- `Cargo.toml`: virtual workspace manifest (`members = ["tokio", "tokio-util", "tokio-rustls"]`) with shared
+  `[workspace.package]` metadata and `[workspace.lints]`; no dependencies.
+- `tokio/`: package `tokio` `1.55.1+shim.0`, features `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`
+  (`default = []`), generated source under `tokio/src/` mirroring `vendor/tokio/src/` for the target features plus
+  `sync` on Linux. `tokio/src/GENERATED.toml` records each generated file's hash; `tokio/src/examples/extraction.rs`
+  is the hand-written method-extraction example the generator follows; `tokio/tests/generated_smoke.rs` checks the
+  exported public paths.
+- `tokio-util/`: package `tokio-util` `0.7.20+shim.0`, features `rt` (`default = []`), generated source under
+  `tokio-util/src/` (public `sync` and `task` modules) from `vendor/tokio-util/src/`; `tokio-util/src/GENERATED.toml`
+  hashes the output; `tokio-util/tests/generated_smoke.rs` checks the exported public paths.
+- `tokio-rustls/`: package `tokio-rustls` `0.26.6+shim.0` (library name `tokio_rustls`), feature `ring`
+  (`default = []`), generated source under `tokio-rustls/src/` (`client` and `server` modules plus crate-root
+  re-exports of `TlsConnector` and `TlsAcceptor`) from `vendor/tokio-rustls/src/`;
+  `tokio-rustls/src/GENERATED.toml` hashes the output; `tokio-rustls/tests/generated_smoke.rs` checks the exported
+  public paths.
+- Generated files contain `<Name>Impl` traits, `<Name>` wrappers holding `&'static dyn <Name>Impl`, `construct`
+  constructors and `#[inline]` delegating methods; they preserve `pub use` re-exports that target generated structs
+  (`pub(crate) use` re-exports stay available for internal module path resolution but are not emitted at a generated
+  crate root). Files with generic items carry `// @overrideable` and are listed in `README.md`, "Overrideable files".
+- `vendor/<crate>/`: verbatim snapshots of upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6
+  (`src/`, `Cargo.toml.orig`, `LICENSE`) and each crate's `MANIFEST.toml` with every file's status and sha256.
+- `scripts/vendor.py`: syncs a pinned upstream crate into `vendor/<crate>/`, writes and checks the manifest.
+- `scripts/extract.py`: parses vendored files, extracts supported inherent instance methods into `<Name>Impl: Send +
+  Sync` traits with `&self` receivers, emits `<Name>` wrappers, and generates all three crate source trees into their
+  member `src/` directories, filtering each to its target features and Linux.
 - `scripts/format_hook.sh`: formats one non-vendored `.rs` file with `rustfmt.toml`.
-- `Justfile`: build, format, lint, test, vendor and gate recipes.
+- `Justfile`: build, format, lint, test, vendor and gate recipes for the workspace.
 
 ## Interfaces
 
-The extracted public structs are modules under `tokio`'s upstream paths (`tokio::net::TcpStream`,
-`tokio::time::Instant`, `tokio::runtime::Builder`, ...), with the extracted `pub use` re-exports. Each struct's
-instance methods live in `<Name>Impl`; the implementor supplies a `&'static dyn <Name>Impl` through
-`<Name>::construct`. The generator skips methods whose signatures need types or upstream dependencies it does not
-generate and lists them in its report (`just extract-report`, `python3 -I scripts/extract.py generate --report`).
+The extracted public structs are modules under each crate's upstream paths (`tokio::net::TcpStream`,
+`tokio::time::Instant`, `tokio::runtime::Builder`, `tokio_util::sync::CancellationToken`,
+`tokio_util::task::TaskTracker`, `tokio_rustls::TlsConnector`, `tokio_rustls::TlsAcceptor`, ...), with the extracted
+`pub use` re-exports. Each struct's instance methods live in `<Name>Impl`; the implementor supplies a
+`&'static dyn <Name>Impl` through `<Name>::construct`. The generator skips methods whose signatures need types or
+upstream dependencies it does not generate and lists them in its report (`just extract-report <paths>`,
+`python3 -I scripts/extract.py generate --report`).
 
 ## Data and state
 
@@ -53,12 +68,13 @@ keep upstream receivers.
 
 ## Dependencies
 
-No dependencies are declared in `Cargo.toml`. The dependency feature set the shim must serve is recorded in `QA.md`
-(S1); the crate declares the features `io-util`, `net`, `rt`, `rt-multi-thread`, `sync` and `time` (all empty).
+No dependencies are declared in the workspace or any member. The dependency feature set the shim must serve is
+recorded in `QA.md` (S1); `tokio` declares `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`; `tokio-util`
+declares `rt`; `tokio-rustls` declares `ring` (all empty, `default = []`).
 
 ## Build and run
 
-The commands that build and test the crate, through `just`:
+The commands that build and test the workspace, through `just`:
 
 - `just build`
 - `just check`
@@ -67,5 +83,5 @@ The commands that build and test the crate, through `just`:
 - `just check-extract`
 - `just generate`
 - `just check-generated`
-- `just extract-report vendor/tokio/src`
+- `just extract-report vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src`
 - `just verify`

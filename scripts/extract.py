@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract implementor traits and delegating wrappers from vendored Rust source.
 
-The pattern is `src/examples/extraction.rs`: for each braced, non-generic struct with inherent methods
+The pattern is `tokio/src/examples/extraction.rs`: for each braced, non-generic struct with inherent methods
 taking a `self` receiver, emit
 
     trait <Name>Impl: Send + Sync { <signatures, receiver normalised to &self> }
@@ -18,6 +18,9 @@ is returned.
 Commands, run from anywhere with `python3 -I scripts/extract.py`:
   report PATH... [--struct NAME]          scan files or directories and print what would be extracted and why not
   emit FILE [--struct NAME] [--out PATH]  print or write the generated module for one source file
+  generate [--crate NAME] [--report]      generate the shim crate source trees from the vendored sources
+  check-generated [--crate NAME]          verify the generated crate source trees are up to date
+  overrideable PATH... [--readme FILE]    list or record the generated files with generic items
   self-test                               run the script's own tests in a temporary directory
 """
 
@@ -43,10 +46,19 @@ FORBIDDEN_DEPS = (
     "socket2",
     "libc",
     "rustls",
+    "rustls_pki_types",
     "ring",
     "aws_lc_rs",
     "pin_project_lite",
     "tracing",
+    "bytes",
+    "futures_core",
+    "futures_io",
+    "futures_sink",
+    "futures_util",
+    "slab",
+    "hashbrown",
+    "tower_service",
 )
 TRANSPARENT_MACROS = {"pin_project"}
 SAFE_ATTRIBUTE_ROOTS = {"allow", "cfg", "cfg_attr", "deprecated", "must_use", "track_caller", "doc"}
@@ -1296,11 +1308,22 @@ OVERRIDEABLE_END = "<!-- overrideable:end -->"
 
 def display_source_path(path: Path) -> str:
     text = path.as_posix()
-    if text.startswith("vendor/tokio/"):
-        return text[len("vendor/tokio/"):]
+    if text.startswith("vendor/"):
+        return text[len("vendor/"):]
     if text.startswith("./"):
         return text[2:]
     return text
+
+
+def crate_source_for_root(path: Path) -> CrateSource | None:
+    try:
+        rel = path.resolve().relative_to(REPO_ROOT).as_posix()
+    except ValueError:
+        return None
+    for config in CRATE_SOURCES.values():
+        if rel == config.source:
+            return config
+    return None
 
 
 def generic_summary(extraction: Extraction) -> str:
@@ -1313,17 +1336,29 @@ def generic_summary(extraction: Extraction) -> str:
 
 def cmd_overrideable(args: argparse.Namespace) -> int:
     entries: list[tuple[str, str]] = []
-    for path in iter_rust_paths(args.paths):
-        if not path.is_file():
-            print(f"error  not a file: {path}", file=sys.stderr)
-            return 2
-        try:
-            extraction = parse_source(path.read_text(encoding="utf-8"), path.as_posix())
-        except ExtractError as error:
-            print(f"error  {path}: {error}", file=sys.stderr)
-            return 2
-        if extraction.generic_items:
-            entries.append((display_source_path(path), generic_summary(extraction)))
+    for raw in args.paths:
+        config = crate_source_for_root(Path(raw))
+        if config is not None:
+            generator = TreeGenerator(REPO_ROOT / config.source, config)
+            for rel in generator.included:
+                if rel == "lib.rs":
+                    continue
+                extraction = generator.parsed[rel]
+                if extraction.generic_items:
+                    entries.append((f"{config.name}/src/{rel}", generic_summary(extraction)))
+            continue
+        for path in iter_rust_paths([raw]):
+            if not path.is_file():
+                print(f"error  not a file: {path}", file=sys.stderr)
+                return 2
+            try:
+                extraction = parse_source(path.read_text(encoding="utf-8"), path.as_posix())
+            except ExtractError as error:
+                print(f"error  {path}: {error}", file=sys.stderr)
+                return 2
+            if extraction.generic_items:
+                entries.append((display_source_path(path), generic_summary(extraction)))
+    entries.sort()
     if not args.readme:
         for path, _ in entries:
             print(path)
@@ -1405,11 +1440,45 @@ SKIP_SOURCE_PREFIXES = (
     "io/stdio_common.rs",
     "net/windows/",
 )
+# tokio-util with only the `rt` feature: codec, compat, io, net, time, udp and tracing are feature-gated off, and
+# `join-map` is not enabled.
+TOKIO_UTIL_SKIP_SOURCE_PREFIXES = (
+    "cfg.rs",
+    "loom.rs",
+    "codec/",
+    "compat.rs",
+    "io/",
+    "net/",
+    "time/",
+    "udp/",
+    "tracing.rs",
+    "task/join_map.rs",
+    "sync/tests/",
+    "util/",
+)
+# tokio-rustls's `common` module is private implementation detail.
+TOKIO_RUSTLS_SKIP_SOURCE_PREFIXES = ("common/",)
 GENERATED_FORMAT = 1
 
 
-def keep_source_path(rel: str) -> bool:
-    if any(rel == prefix or rel.startswith(prefix) for prefix in SKIP_SOURCE_PREFIXES):
+@dataclasses.dataclass(frozen=True)
+class CrateSource:
+    name: str
+    source: str
+    out: str
+    skip_prefixes: tuple[str, ...]
+
+
+CRATE_SOURCES = {
+    "tokio": CrateSource("tokio", "vendor/tokio/src", "tokio/src", SKIP_SOURCE_PREFIXES),
+    "tokio-util": CrateSource("tokio-util", "vendor/tokio-util/src", "tokio-util/src", TOKIO_UTIL_SKIP_SOURCE_PREFIXES),
+    "tokio-rustls": CrateSource("tokio-rustls", "vendor/tokio-rustls/src", "tokio-rustls/src", TOKIO_RUSTLS_SKIP_SOURCE_PREFIXES),
+}
+
+
+def keep_source_path(rel: str, crate: str = "tokio") -> bool:
+    config = CRATE_SOURCES[crate]
+    if any(rel == prefix or rel.startswith(prefix) for prefix in config.skip_prefixes):
         return False
     if "/windows" in rel or rel.endswith("windows.rs"):
         return False
@@ -1577,22 +1646,24 @@ def sha256_text(text: str) -> str:
 
 
 class TreeGenerator:
-    def __init__(self, source_root: Path):
+    def __init__(self, source_root: Path, config: CrateSource):
         self.source_root = source_root
+        self.config = config
         self.parsed: dict[str, Extraction] = {}
         self.defs: dict[tuple[str, ...], set[str]] = {}
         self.local_names: dict[str, set[str]] = {}
         self.public_structs: dict[str, list[StructInfo]] = {}
         self.reexports: dict[tuple[str, ...], dict[str, tuple]] = {}
+        self.public_reexports: dict[tuple[str, ...], set[str]] = {}
         self.reexport_entries: dict[str, list[tuple[str, tuple]]] = {}
         self.report: list[tuple[str, str, str]] = []
 
         for path in sorted(source_root.rglob("*.rs")):
             rel = path.relative_to(source_root).as_posix()
-            if not keep_source_path(rel):
+            if not keep_source_path(rel, config.name):
                 continue
             src = path.read_text(encoding="utf-8")
-            ex = parse_source(src, f"vendor/tokio/src/{rel}")
+            ex = parse_source(src, f"{config.source}/{rel}")
             self.local_names[rel] = local_type_names(src)
             # Deduplicate methods per (target, name) across impl blocks.
             seen: set[tuple[str, str]] = set()
@@ -1668,6 +1739,7 @@ class TreeGenerator:
             for rel, ex in self.parsed.items():
                 current = rel_module_path(rel)
                 for stmt in ex.pub_uses:
+                    is_public = stmt.startswith("pub use ")
                     for full_path, alias in parse_use_statements(stmt):
                         if alias == "_" or alias == "*" or not full_path or full_path[-1] == "*":
                             continue
@@ -1680,6 +1752,8 @@ class TreeGenerator:
                         if existing.get(alias) != resolved:
                             existing[alias] = resolved
                             changed = True
+                        if is_public:
+                            self.public_reexports.setdefault(current, set()).add(alias)
             if not changed:
                 break
         self.reexport_entries = {}
@@ -1730,9 +1804,12 @@ class TreeGenerator:
                 ok = False
         return ok, bound
 
-    def _reexport_lines(self, current: tuple[str, ...]) -> list[str]:
+    def _reexport_lines(self, current: tuple[str, ...], public_only: bool = False) -> list[str]:
         lines: list[str] = []
+        public = self.public_reexports.get(current, set())
         for alias, resolved in self.reexport_entries.get(current, []):
+            if public_only and alias not in public:
+                continue
             if resolved[0] == "std":
                 path = "::".join(resolved[1])
                 lines.append(f"pub use {path};")
@@ -1852,7 +1929,7 @@ class TreeGenerator:
 
         top = sorted(set(children.get("lib.rs", [])))
         lib_lines = [
-            "// @generated by scripts/extract.py from vendor/tokio/src; do not edit.",
+            f"// @generated by scripts/extract.py from {self.config.source}; do not edit.",
             "#![allow(",
             "    dead_code,",
             "    deprecated,",
@@ -1870,6 +1947,10 @@ class TreeGenerator:
         ]
         for name in top:
             lib_lines.append(f"pub mod {name};")
+        root_reexports = self._reexport_lines((), public_only=True)
+        if root_reexports:
+            lib_lines.append("")
+            lib_lines.extend(root_reexports)
         outputs["lib.rs"] = "\n".join(lib_lines) + "\n"
         guard_isolation(outputs["lib.rs"], "generated lib.rs")
         return outputs, skipped
@@ -1896,11 +1977,11 @@ def format_outputs(repo: Path, outputs: dict[str, str]) -> dict[str, str]:
     return formatted
 
 
-def render_generated_manifest(files: dict[str, str]) -> str:
+def render_generated_manifest(files: dict[str, str], source: str) -> str:
     lines = [
         "# Managed by scripts/extract.py. Do not edit by hand.",
         f"format = {GENERATED_FORMAT}",
-        'source = "vendor/tokio/src"',
+        f'source = "{source}"',
         "",
         "[files]",
     ]
@@ -1923,10 +2004,11 @@ def load_generated_manifest(path: Path) -> dict:
     return files if isinstance(files, dict) else {}
 
 
-def generate_tree(repo: Path, out_dir: Path | None = None) -> tuple[int, int, int, list[tuple[str, str, str]]]:
-    source = repo / "vendor" / "tokio" / "src"
-    out = out_dir or repo / "src"
-    generator = TreeGenerator(source)
+def generate_tree(repo: Path, crate: str, out_dir: Path | None = None) -> tuple[int, int, int, list[tuple[str, str, str]]]:
+    config = CRATE_SOURCES[crate]
+    source = repo / config.source
+    out = out_dir or repo / config.out
+    generator = TreeGenerator(source, config)
     outputs, skipped = generator.generate()
     outputs = format_outputs(repo, outputs)
     out.mkdir(parents=True, exist_ok=True)
@@ -1953,14 +2035,15 @@ def generate_tree(repo: Path, out_dir: Path | None = None) -> tuple[int, int, in
             continue
         if not any(path.iterdir()):
             path.rmdir()
-    manifest_path.write_text(render_generated_manifest(outputs), encoding="utf-8")
+    manifest_path.write_text(render_generated_manifest(outputs, config.source), encoding="utf-8")
     return len(outputs), written, removed, skipped
 
 
-def check_generated_tree(repo: Path, out_dir: Path | None = None) -> list[str]:
-    source = repo / "vendor" / "tokio" / "src"
-    out = out_dir or repo / "src"
-    generator = TreeGenerator(source)
+def check_generated_tree(repo: Path, crate: str, out_dir: Path | None = None) -> list[str]:
+    config = CRATE_SOURCES[crate]
+    source = repo / config.source
+    out = out_dir or repo / config.out
+    generator = TreeGenerator(source, config)
     outputs, _ = generator.generate()
     outputs = format_outputs(repo, outputs)
     issues: list[str] = []
@@ -1985,35 +2068,50 @@ def check_generated_tree(repo: Path, out_dir: Path | None = None) -> list[str]:
     return issues
 
 
+def selected_crates(crate: str | None) -> list[str]:
+    return [crate] if crate else list(CRATE_SOURCES)
+
+
 def cmd_generate(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve() if args.repo else REPO_ROOT
-    out = Path(args.out).resolve() if args.out else None
+    if args.out and not args.crate:
+        print("error  --out needs --crate", file=sys.stderr)
+        return 2
     try:
-        total, written, removed, skipped = generate_tree(repo, out)
+        for crate in selected_crates(args.crate):
+            out = Path(args.out).resolve() if args.out else None
+            total, written, removed, skipped = generate_tree(repo, crate, out)
+            target = out or repo / CRATE_SOURCES[crate].out
+            print(f"generated {crate}: {total} files into {target}: {written} written, {removed} removed, {len(skipped)} methods skipped")
+            if args.report:
+                for rel, target_name, method, reason in skipped:
+                    print(f"  skipped {rel} {target_name}::{method}: {reason}")
     except ExtractError as error:
         print(f"error  {error}", file=sys.stderr)
         return 2
-    print(f"generated {total} files into {out or repo / 'src'}: {written} written, {removed} removed, {len(skipped)} methods skipped")
-    if args.report:
-        for rel, target, method, reason in skipped:
-            print(f"  skipped {rel} {target}::{method}: {reason}")
     return 0
 
 
 def cmd_check_generated(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve() if args.repo else REPO_ROOT
-    out = Path(args.out).resolve() if args.out else None
+    if args.out and not args.crate:
+        print("error  --out needs --crate", file=sys.stderr)
+        return 2
+    failed = False
     try:
-        issues = check_generated_tree(repo, out)
+        for crate in selected_crates(args.crate):
+            out = Path(args.out).resolve() if args.out else None
+            issues = check_generated_tree(repo, crate, out)
+            if issues:
+                failed = True
+                for issue in issues:
+                    print(f"todo  {crate}: {issue}")
+            else:
+                print(f"ok: generated {crate} crate source matches the extractor")
     except ExtractError as error:
         print(f"error  {error}", file=sys.stderr)
         return 2
-    if issues:
-        for issue in issues:
-            print(f"todo  {issue}")
-        return 1
-    print("ok: generated crate source matches the extractor")
-    return 0
+    return 1 if failed else 0
 
 
 def iter_rust_paths(paths: list[str]) -> list[Path]:
@@ -2267,15 +2365,17 @@ def main() -> int:
     emit_parser.add_argument("--out", help="write output here instead of stdout")
     emit_parser.set_defaults(func=cmd_emit)
 
-    generate_parser = sub.add_parser("generate", help="generate the tokio crate source tree from the vendored source")
+    generate_parser = sub.add_parser("generate", help="generate the shim crate source trees from the vendored source")
     generate_parser.add_argument("--repo", help="repository root (default: this repository)")
-    generate_parser.add_argument("--out", help="output directory (default: <repo>/src)")
+    generate_parser.add_argument("--crate", choices=list(CRATE_SOURCES), help="generate only this crate (default: all)")
+    generate_parser.add_argument("--out", help="output directory (requires --crate)")
     generate_parser.add_argument("--report", action="store_true", help="print skipped methods")
     generate_parser.set_defaults(func=cmd_generate)
 
-    check_gen_parser = sub.add_parser("check-generated", help="verify the generated crate source is up to date")
+    check_gen_parser = sub.add_parser("check-generated", help="verify the generated crate sources are up to date")
     check_gen_parser.add_argument("--repo", help="repository root (default: this repository)")
-    check_gen_parser.add_argument("--out", help="output directory (default: <repo>/src)")
+    check_gen_parser.add_argument("--crate", choices=list(CRATE_SOURCES), help="check only this crate (default: all)")
+    check_gen_parser.add_argument("--out", help="output directory (requires --crate)")
     check_gen_parser.set_defaults(func=cmd_check_generated)
 
     override_parser = sub.add_parser("overrideable", help="list files with generic items (and update README)")

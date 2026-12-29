@@ -42,6 +42,8 @@ class Crate:
 
 CRATES = {
     "tokio": Crate("tokio", "1.55.1", ("io-util", "net", "rt-multi-thread", "time")),
+    "tokio-util": Crate("tokio-util", "0.7.20", ("rt",)),
+    "tokio-rustls": Crate("tokio-rustls", "0.26.6", ("ring",)),
 }
 
 

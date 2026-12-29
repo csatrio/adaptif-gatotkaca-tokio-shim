@@ -1,0 +1,20 @@
+[package]
+name = "tokio-rustls"
+description = "A shim for tokio-rustls's ring feature"
+# The upstream release this shim matches, plus build metadata: requirements for "0.26" ignore the metadata.
+version = "0.26.6+shim.0"
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+name = "tokio_rustls"
+path = "src/lib.rs"
+
+[features]
+default = []
+# The target dependency feature set (docs/QA.md, S1).
+ring = []
+
+[lints]
+workspace = true

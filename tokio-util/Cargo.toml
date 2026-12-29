@@ -1,0 +1,19 @@
+[package]
+name = "tokio-util"
+description = "A shim for tokio-util's rt feature"
+# The upstream release this shim matches, plus build metadata: requirements for "0.7" ignore the metadata.
+version = "0.7.20+shim.0"
+edition.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+# The target dependency feature set (docs/QA.md, S1).
+rt = []
+
+[lints]
+workspace = true

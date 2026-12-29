@@ -1,0 +1,13 @@
+# Managed by scripts/extract.py. Do not edit by hand.
+format = 1
+source = "vendor/tokio-util/src"
+
+[files]
+"lib.rs" = "449e4dbede42aa22b77eb1031ca3d410eb086f87ab152bfded153213c8b1ffb9"
+"sync/cancellation_token.rs" = "34366960be0926d2d32485b915e9f25f4b0599225dc3ae781e41f5cab8a8d45d"
+"sync/cancellation_token/guard.rs" = "91708393e364fc799eed9940036c140fcaaaf226f1232c39dffbc0d7b037aa6a"
+"sync/mod.rs" = "355e16265eb9e1f2dcd614a80adc425b3cbfbe0fffd2c69059d12ca2a4477ab2"
+"sync/poll_semaphore.rs" = "d46b7b3b0fc7d79974293c698c57cbbbb97f129f37151169ae9ea08e0eed08af"
+"task/mod.rs" = "2cb0568bc1016c9e7220f59ef3cdf38d8b199fa8731e4c5b18c9da62aa2fa7e1"
+"task/spawn_pinned.rs" = "62cb920d3e39c29fba742af1579b2f3a0b0811a1f0cb07535d45fea720d79cf1"
+"task/task_tracker.rs" = "510141c59db145ce41ead5cd60f9e7375cbb273c60ab01de96e3e0d9ccc6fce8"

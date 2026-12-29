@@ -5,3 +5,11 @@ version = 4
 [[package]]
 name = "tokio"
 version = "1.55.1+shim.0"
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6+shim.0"
+
+[[package]]
+name = "tokio-util"
+version = "0.7.20+shim.0"

@@ -1,0 +1,8 @@
+# Managed by scripts/extract.py. Do not edit by hand.
+format = 1
+source = "vendor/tokio-rustls/src"
+
+[files]
+"client.rs" = "83de3789b98b8bd564faa3d71953b4dcbec59cb313e963ad8abd6b1c74c65e11"
+"lib.rs" = "e49c01eae325207057d2bd23eafab2219fbe9376e3483d0139a031b2215f7916"
+"server.rs" = "f6378e92b0f799867dc42149d4c7bac9553fd0d81df2870977acfa64039b751b"

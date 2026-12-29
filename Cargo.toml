@@ -1,29 +1,16 @@
-[package]
-name = "tokio"
-description = "A shim for tokio, tokio-rustls and tokio-util"
-# The upstream release this shim matches, plus build metadata: requirements for "1.55" ignore the metadata.
-version = "1.55.1+shim.0"
+[workspace]
+resolver = "2"
+members = ["tokio", "tokio-util", "tokio-rustls"]
+
+[workspace.package]
 edition = "2021"
 publish = false
 repository = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim"
 
-[lib]
-path = "src/lib.rs"
-
-[features]
-default = []
-# The target dependency feature set (docs/QA.md, S1). `sync` is requested transitively by tokio-util's `rt`.
-io-util = []
-net = []
-rt = []
-rt-multi-thread = ["rt"]
-sync = []
-time = []
-
-[lints.rust]
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
 missing_safety_doc = "deny"
