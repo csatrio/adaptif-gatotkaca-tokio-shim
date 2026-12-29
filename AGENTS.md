@@ -17,9 +17,11 @@ document of ours that lost because it had gone stale is corrected in the same ch
 
 `adaptif-gatotkaca-tokio-shim`: a Rust library that shims `tokio`, `tokio-rustls` and `tokio-util` for the target
 dependency feature set recorded in `docs/QA.md` (S1): `tokio` 1.55 with `io-util`, `net`, `rt-multi-thread` and `time`;
-`tokio-rustls` 0.26 with `ring`; `tokio-util` 0.7 with `rt` (all `default-features = false`). Rust is the only language
-and lives at the repository root (`Cargo.toml`, `src/`); `just` runs the checks for all of it. The repository is at the
-scaffold stage: no shim code exists yet. `README.md` says what the crate offers; this file says how to develop it.
+`tokio-rustls` 0.26 with `ring`; `tokio-util` 0.7 with `rt` (all `default-features = false`). The package is named
+`tokio`, version `1.55.1+shim.0`, so dependents replace the registry crate through `[patch.crates-io]`
+(`docs/QA.md`, S2). Rust is the only language and lives at the repository root (`Cargo.toml`, `src/`); `just` runs the
+checks for all of it. Upstream tokio 1.55.1 is vendored verbatim under `vendor/tokio/` by `scripts/vendor.py`; the
+extraction pass is not written yet. `README.md` says what the crate offers; this file says how to develop it.
 
 ## Taking a request
 
@@ -83,8 +85,10 @@ done directly.
 ## Layout
 
 - `Cargo.toml`, `src/lib.rs`: the single crate at the repository root. New code goes under `src/`.
-- `docs/`: flat documents; see "Docs".
+- `vendor/tokio/`: the verbatim upstream tokio 1.55.1 source snapshot and its `MANIFEST.toml`; managed by
+  `scripts/vendor.py`, never edited or formatted by hand.
 - `scripts/format_hook.sh`: formats one `.rs` file with `rustfmt.toml`; reached by `just format-file <file>`.
+- `scripts/vendor.py`: syncs `vendor/<crate>/` from a pinned upstream release, writes its hash manifest and checks it.
 - `temporary_planning/`: work plans, untracked by git.
 - `Justfile`: all recipes (`build`, `fmt`, `check`, `test`, `verify`, `format-file`, shell and watch recipes).
 - `rustfmt.toml`, `rust-toolchain.toml`: Rust formatter and pinned toolchain configuration.
@@ -99,6 +103,11 @@ This repository is a library: other code depends on it. A change to the public s
 
 ## Dependencies
 
+- The crate has no dependency related to `tokio`, `tokio-rustls`, `tokio-util`, or a TLS provider (`rustls`, `ring`,
+  `aws-lc-rs`). Every struct, signature and body generated from `vendor/` into `src/` carries no such dependency and no
+  type that exists only as an upstream implementation detail; their behavior is replaced by the extracted structs and
+  traits (`src/examples/extraction.rs`) that the implementor fills in. `vendor/` is the verbatim upstream reference
+  snapshot and is never compiled into the crate.
 - Versions and features are declared once; if the repository becomes a workspace, they live in `[workspace.dependencies]`
   of the workspace manifest, and a member takes one with `{ workspace = true }` and adds only what is its own
   (`optional`, extra `features`). To change a version, change it in the workspace table, never pin one in a member.
@@ -152,6 +161,9 @@ repository has such tests.
 | One test run, watched | `just test-watch <filter>` |
 | Format one file | `just format-file <file>` |
 | Shell format check and lint | `just check-shell` |
+| Verify vendored files against their manifest | `just check-vendor` |
+| Re-vendor upstream source | `just vendor-sync <crate>` |
+| Vendor script self-test | `just vendor-self-test` |
 | **Done gate, before declaring work finished** | `just verify` |
 
 Recipes keep their output short on purpose: read the failure, not the log. Run tools through their recipe so they use the
@@ -203,8 +215,10 @@ the sections below.
 
 Rust is the only language and lives at the root, so these rules are read before formatting or linting any file here.
 
-- Owner of `*.rs`: `rustfmt` with `rustfmt.toml` (edition 2024, width 140, `use_small_heuristics = "Max"`). Do not
+- Owner of `*.rs`: `rustfmt` with `rustfmt.toml` (edition 2021, width 140, `use_small_heuristics = "Max"`). Do not
   hand-format.
+- Files under `vendor/` are vendored copies of another repository's files: never edit or format them. Change
+  `scripts/vendor.py` or the manifest and run `just vendor-sync <crate>`.
 - After you edit a file, run `just format-file <file>`; it routes a `.rs` file to `scripts/format_hook.sh` and a `.sh`
   file to `shfmt`. Do not spend a turn on layout. `just fmt` formats everything; `just check` verifies it. Formatting is
   not automatic.
@@ -225,7 +239,8 @@ Rust is the only language and lives at the root, so these rules are read before 
 ## Rules
 
 - Run `just verify` before saying work is done, and report its real result.
-- Commit, tag and push only when asked.
+- Commit on the successful completion of each phase, without waiting to be asked (user decision, 2026-12-29); tag and
+  push only when asked.
 - Never `cargo publish` unless the user explicitly asks: a published version cannot be deleted.
 - Before creating any git tag, add its entry to `docs/CHANGELOG.md` (Added, Changed, Fixed or Removed; newest first) and
   commit it, so the entry is in the tagged commit. A tag without an entry is not created.
@@ -236,3 +251,9 @@ Rust is the only language and lives at the root, so these rules are read before 
   the shim lets cargo quietly use the registry crate (`docs/QA.md`, S1). The shim's own features and the records of
   what each brings are updated in the same change as the code.
 - Update the documents in `docs/` in the same change as the code or decision they describe.
+- Vendored files under `vendor/` are never edited by hand: change `scripts/vendor.py`, then run
+  `just vendor-sync <crate>`; `just check-vendor` is in `just check` and fails on drift.
+- No vendored struct keeps an upstream dependency: generated structs carry no field, parameter or return type from
+  `tokio`, `tokio-rustls`, `tokio-util`, a TLS provider or another crate brought only by an upstream implementation
+  detail. Those dependencies are replaced by the extracted structs and traits the implementor implements, and the
+  shim's `Cargo.toml` declares none of them either.

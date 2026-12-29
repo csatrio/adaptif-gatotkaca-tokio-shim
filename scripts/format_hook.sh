@@ -16,10 +16,14 @@ fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 f="$(realpath "$1")"
 case "$f" in
+    "$here"/vendor/*)
+        echo "vendored file, not formatted: $1" >&2
+        exit 1
+        ;;
     "$here"/*.rs) ;;
     *)
         echo "not a .rs file under this folder: $1" >&2
         exit 1
         ;;
 esac
-rustfmt --edition 2024 --config-path "$here/rustfmt.toml" "$f"
+rustfmt --edition 2021 --config-path "$here/rustfmt.toml" "$f"

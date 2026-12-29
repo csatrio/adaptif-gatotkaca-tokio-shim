@@ -23,7 +23,7 @@ fmt: fmt-shell
     cargo fmt --all
 
 # Format check and lint. Writes no source.
-check: check-shell
+check: check-shell check-vendor
     cargo fmt --all -- --check -l
     cargo clippy -q --all-targets --message-format=short -- -D warnings
 
@@ -201,6 +201,18 @@ fmt-shell:
 check-shell:
     {{ shell_files }} | xargs -0 -r shellcheck
     {{ shell_files }} | xargs -0 -r shfmt -d -i 4 -ci
+
+# The vendored upstream trees match their hash manifests (and upstream when its source is local).
+check-vendor:
+    python3 -I scripts/vendor.py check
+
+# Copy the pinned upstream source into vendor/<crate>/ and rewrite its manifest.
+vendor-sync crate="tokio":
+    python3 -I scripts/vendor.py sync {{ crate }}
+
+# The vendor script's own tests.
+vendor-self-test:
+    python3 -I scripts/vendor.py self-test
 
 # The done gate: run before declaring work finished.
 verify: check test

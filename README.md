@@ -2,7 +2,16 @@
 
 A shim for `tokio`, `tokio-rustls` and `tokio-util`.
 
-Status: repository scaffold; the shim is not implemented yet.
+Status: repository scaffold with upstream tokio 1.55.1 vendored under `vendor/tokio/`; the extraction pass and the
+shim behavior are not implemented yet.
+
+The package is named `tokio`, version `1.55.1+shim.0`, and is not published. Dependents replace the registry crate
+through cargo's patch table:
+
+```toml
+[patch.crates-io]
+tokio = { path = "path/to/adaptif-gatotkaca-tokio-shim" }
+```
 
 ## Target dependency set
 

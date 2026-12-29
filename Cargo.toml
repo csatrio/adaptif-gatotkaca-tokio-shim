@@ -1,8 +1,10 @@
 [package]
-name = "adaptif-gatotkaca-tokio-shim"
+name = "tokio"
 description = "A shim for tokio, tokio-rustls and tokio-util"
-version = "0.1.0"
-edition = "2024"
+# The upstream release this shim matches, plus build metadata: requirements for "1.55" ignore the metadata.
+version = "1.55.1+shim.0"
+edition = "2021"
+publish = false
 repository = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim"
 
 [lib]

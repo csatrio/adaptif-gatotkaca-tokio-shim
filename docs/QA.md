@@ -10,3 +10,4 @@ Only code and design decisions go here: how the code is built, structured or beh
 | Id | Date | Decision | Why |
 |---|---|---|---|
 | S1 | 2026-12-29 | The shim targets `tokio` 1.55 with `io-util`, `net`, `rt-multi-thread`, `time`; `tokio-rustls` 0.26 with `ring`; `tokio-util` 0.7 with `rt` (all `default-features = false`) | User decision, 2026-12-29: this is the dependency feature set the shim must serve |
+| S2 | 2026-12-29 | The package is named `tokio` at `1.55.1+shim.0` with `publish = false`, and upstream tokio 1.55.1 is vendored verbatim under `vendor/tokio/` with a hash manifest | User decision, 2026-12-29: one drop-in shim crate replaces registry `tokio` through `[patch.crates-io]`; a pinned verbatim base keeps each upstream update a small merge |

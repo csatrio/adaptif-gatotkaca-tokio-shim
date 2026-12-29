@@ -1,9 +1,11 @@
 # Architecture
 
-Status: scaffold; the shim is not implemented yet.
+Status: scaffold with the upstream tokio source vendored; the extraction pass and shim behavior are not implemented
+yet.
 
-Scope: the entire single crate `adaptif-gatotkaca-tokio-shim` (`Cargo.toml`, `src/`). The repository has one language
-and one crate, so this document covers all code in the repository.
+Scope: the entire single crate `tokio` (the package name for `adaptif-gatotkaca-tokio-shim`; `Cargo.toml`, `src/`),
+and the vendored upstream snapshot under `vendor/tokio/`. The repository has one language and one crate, so this
+document covers all code in the repository.
 
 What this document holds: how the crate is built as it is now, and nothing of how it got there (that is
 `CHANGELOG.md`). Update it in the same change as the code it describes. Design decisions go in `QA.md`; crashes, hangs
@@ -11,16 +13,19 @@ and surprises go in `GOTCHAS.md`.
 
 ## Purpose
 
-`adaptif-gatotkaca-tokio-shim` shims `tokio`, `tokio-rustls` and `tokio-util` for the target dependency feature set in
-`QA.md` (S1). No shim API is implemented yet.
+`tokio` (package `adaptif-gatotkaca-tokio-shim`) shims `tokio`, `tokio-rustls` and `tokio-util` for the target
+dependency feature set in `QA.md` (S1). No shim API is implemented yet.
 
 ## Structure
 
-- `Cargo.toml`: the package manifest, the `[lib]` entry and the `[lints]` table.
+- `Cargo.toml`: the package manifest named `tokio`, the `[lib]` entry and the `[lints]` table.
 - `src/lib.rs`: the crate root; it currently holds only crate documentation.
-- `docs/`: the flat repository documents.
-- `scripts/format_hook.sh`: formats one `.rs` file with `rustfmt.toml`.
-- `Justfile`: build, format, lint, test and gate recipes.
+- `src/examples/extraction.rs`: the method-extraction example the generator follows.
+- `vendor/tokio/`: verbatim snapshot of upstream tokio 1.55.1 (`src/`, `Cargo.toml.orig`, `LICENSE`) and
+  `MANIFEST.toml` with every file's status and sha256.
+- `scripts/vendor.py`: syncs the pinned upstream crate into `vendor/<crate>/`, writes and checks the manifest.
+- `scripts/format_hook.sh`: formats one non-vendored `.rs` file with `rustfmt.toml`.
+- `Justfile`: build, format, lint, test, vendor and gate recipes.
 
 ## Interfaces
 
@@ -41,4 +46,5 @@ The commands that build and test the crate, through `just`:
 - `just build`
 - `just check`
 - `just test`
+- `just vendor-self-test`
 - `just verify`
