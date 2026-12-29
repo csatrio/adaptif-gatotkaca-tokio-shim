@@ -2,9 +2,10 @@
 
 A shim for `tokio`, `tokio-rustls` and `tokio-util`.
 
-Status: repository scaffold with upstream tokio 1.55.1 vendored under `vendor/tokio/` and an extractor
-(`scripts/extract.py`) that generates implementor traits and zero-allocation delegating wrappers; generated source is
-not wired into the crate yet and shim behavior is not implemented yet.
+Status: upstream tokio 1.55.1 is vendored under `vendor/tokio/`, and `scripts/extract.py` generates the `tokio`
+crate source under `src/` for the target dependency features on Linux: implementor traits (`<Name>Impl`) and
+zero-allocation `&'static dyn` delegating wrappers for the extracted public structs. The crate compiles and exports
+the extracted public API skeleton; runtime behavior and the remaining methods/items are not implemented yet.
 
 The package is named `tokio`, version `1.55.1+shim.0`, and is not published. Dependents replace the registry crate
 through cargo's patch table:

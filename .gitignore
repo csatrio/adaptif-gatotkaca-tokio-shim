@@ -13,3 +13,12 @@ target/
 
 # Work plans: local only, never tracked (AGENTS.md, "Plans")
 /temporary_planning/
+
+# Python caches and environments
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/

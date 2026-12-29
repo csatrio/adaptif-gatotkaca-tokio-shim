@@ -23,7 +23,7 @@ fmt: fmt-shell
     cargo fmt --all
 
 # Format check and lint. Writes no source.
-check: check-shell check-vendor check-extract
+check: check-shell check-vendor check-extract check-generated
     cargo fmt --all -- --check -l
     cargo clippy -q --all-targets --message-format=short -- -D warnings
 
@@ -217,6 +217,14 @@ vendor-self-test:
 # The extractor's own tests: parses a fixture, emits the wrapper, compiles and runs it with rustc.
 check-extract:
     python3 -I scripts/extract.py self-test
+
+# The generated tokio crate source under src/ matches the extractor's output.
+check-generated:
+    python3 -I scripts/extract.py check-generated
+
+# Regenerate the tokio crate source under src/ from the vendored source.
+generate:
+    python3 -I scripts/extract.py generate
 
 # Report what the extractor would take from source files or directories.
 extract-report *paths:

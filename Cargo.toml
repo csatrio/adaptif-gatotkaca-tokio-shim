@@ -10,6 +10,16 @@ repository = "https://github.com/csatrio/adaptif-gatotkaca-tokio-shim"
 [lib]
 path = "src/lib.rs"
 
+[features]
+default = []
+# The target dependency feature set (docs/QA.md, S1). `sync` is requested transitively by tokio-util's `rt`.
+io-util = []
+net = []
+rt = []
+rt-multi-thread = ["rt"]
+sync = []
+time = []
+
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"

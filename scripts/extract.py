@@ -25,11 +25,15 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 FORBIDDEN_DEPS = (
     "tokio",
@@ -117,6 +121,7 @@ class Extraction:
     impl_issues: list[tuple[str, str]]
     stripped: int  # braced structs seen
     generic_items: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    pub_uses: list[str] = dataclasses.field(default_factory=list)
 
 
 # ---------------------------------------------------------------- lexer
@@ -410,6 +415,7 @@ class Parser:
         self.struct_issues: list[tuple[str, str]] = []
         self.impl_issues: list[tuple[str, str]] = []
         self.generic_items: list[tuple[str, str]] = []
+        self.pub_uses: list[str] = []
         self.forbidden: set[str] = set()
         self.collect_forbidden_aliases()
 
@@ -504,22 +510,13 @@ class Parser:
     def parse_prefix(self, i: int, hi: int) -> tuple[list[str], list[str], str, int]:
         docs: list[str] = []
         attrs: list[str] = []
-        while True:
-            i = skip_comments(self.tokens, i, hi)
-            if i >= hi:
-                break
-            # Gather doc comments that precede this point (comments before attrs/visibility).
-            j = i
-            collected = []
-            while j < hi and self.tokens[j].kind == "comment":
-                if self.is_doc_comment(self.tokens[j].text):
-                    collected.append(self.tokens[j].text.strip())
-                j += 1
-            if collected:
-                docs.extend(collected)
-                i = j
-                continue
+        while i < hi:
             tok = self.tokens[i]
+            if tok.kind == "comment":
+                if self.is_doc_comment(tok.text):
+                    docs.append(tok.text.strip())
+                i += 1
+                continue
             if tok.text == "#" and i + 1 < hi:
                 k = index_at(self.tokens, i + 1, hi)
                 if k < hi and self.tokens[k].text == "!":
@@ -551,6 +548,21 @@ class Parser:
         if text.startswith("/**") and not text.startswith("/***"):
             return True
         return False
+
+    def skip_use(self, i: int, hi: int) -> int:
+        j = i
+        while j < hi:
+            tok = self.tokens[j]
+            if tok.kind == "comment":
+                j += 1
+                continue
+            if tok.text in OPEN_TO_CLOSE:
+                j = skip_group(self.tokens, j, hi)
+                continue
+            if tok.text == ";":
+                return j + 1
+            j += 1
+        return hi
 
     def skip_item(self, i: int, hi: int) -> int:
         j = i
@@ -634,6 +646,19 @@ class Parser:
             if i2 >= hi:
                 break
             tok = self.tokens[i2]
+            if tok.kind == "ident":
+                mname, _ = self.macro_dispatch(i2, hi)
+                if mname is not None and (mname.startswith("cfg_") or mname in TRANSPARENT_MACROS):
+                    j = i2
+                    while j < hi and not (self.tokens[j].kind == "punct" and self.tokens[j].text in OPEN_TO_CLOSE):
+                        j += 1
+                    if j < hi:
+                        body_end = skip_group(self.tokens, j, hi)
+                        self.parse_scope(j + 1, body_end - 1)
+                        i = body_end
+                        if i < hi and self.tokens[i].text == ";":
+                            i += 1
+                        continue
             if tok.kind == "ident" and tok.text == "struct":
                 i = self.parse_struct(i2, vis, docs, attrs, hi)
                 continue
@@ -641,11 +666,14 @@ class Parser:
                 i = self.parse_impl(i2, hi)
                 continue
             if tok.kind == "ident" and tok.text == "use":
-                end = self.skip_item(i2, hi)
+                end = self.skip_use(i2, hi)
                 raw = self.src[tok.start:self.tokens[end - 1].end].strip()
                 if forbidden_in_tokens(self.tokens, i2, end, tuple(self.forbidden)) is None:
                     if raw.startswith("use ") and raw.endswith(";"):
-                        self.uses.append(raw)
+                        if vis.startswith("pub"):
+                            self.pub_uses.append(vis + " " + raw)
+                        else:
+                            self.uses.append(raw)
                 i = end
                 continue
             if tok.kind == "ident" and tok.text == "macro_rules":
@@ -999,6 +1027,7 @@ class Parser:
             self.impl_issues,
             stripped,
             self.generic_items,
+            self.pub_uses,
         )
 
 
@@ -1089,7 +1118,7 @@ def render_imports(uses: list[str]) -> list[str]:
     return uses
 
 
-def render_generated(extraction: Extraction, struct_filter: str | None = None) -> Generated:
+def render_generated(extraction: Extraction, struct_filter: str | None = None, include_empty: bool = False) -> Generated:
     src = ""
     structs_by_name = {s.name: s for s in extraction.structs}
     methods_by_struct: dict[str, list[Method]] = {}
@@ -1102,6 +1131,7 @@ def render_generated(extraction: Extraction, struct_filter: str | None = None) -
     skipped_structs: list[tuple[str, str]] = []
     out_structs: list[tuple[StructInfo, list[tuple[Method, str]]]] = []
 
+    seen_methods: set[tuple[str, str]] = set()
     for sinfo in extraction.structs:
         if struct_filter and sinfo.name != struct_filter:
             continue
@@ -1117,12 +1147,17 @@ def render_generated(extraction: Extraction, struct_filter: str | None = None) -
         methods = methods_by_struct.get(sinfo.name, [])
         good: list[tuple[Method, str]] = []
         for method in methods:
+            key = (sinfo.name, method.name)
+            if key in seen_methods:
+                unsupported.append((sinfo.name, method.name, "duplicate method name in another impl block"))
+                continue
+            seen_methods.add(key)
             reason = method_unsupported(method, src)
             if reason:
                 unsupported.append((sinfo.name, method.name, reason))
             else:
                 good.append((method, sinfo.name))
-        if not good:
+        if not good and not include_empty:
             skipped_structs.append((sinfo.name, "no supported instance methods"))
             continue
         extracted.append((sinfo.name, [m.name for m, _ in good]))
@@ -1226,12 +1261,21 @@ def replace_self_in_text(text: str, replacement: str) -> str:
     return replace_self(text, toks, 0, len(toks), replacement)
 
 
+def strip_param_mut(text: str) -> str:
+    stripped = text.lstrip()
+    if stripped.startswith("mut ") or stripped.startswith("mut\t") or stripped.startswith("mut\n"):
+        return stripped[3:].lstrip()
+    if stripped == "mut":
+        return stripped[3:]
+    return text
+
+
 def render_trait_param(param: Param, struct_name: str) -> str:
-    return replace_self_in_text(param.text, struct_name)
+    return replace_self_in_text(strip_param_mut(param.text), struct_name)
 
 
 def render_wrapper_param(param: Param) -> str:
-    return param.text
+    return strip_param_mut(param.text)
 
 
 def guard_isolation(text: str, label: str) -> None:
@@ -1311,6 +1355,664 @@ def cmd_overrideable(args: argparse.Namespace) -> int:
         text = text.rstrip() + "\n\n" + block + "\n"
     readme.write_text(text, encoding="utf-8")
     print(f"wrote {len(entries)} overrideable files to {readme}")
+    return 0
+
+
+
+# ---------------------------------------------------------------- crate generation
+
+COMMON_STD = {
+    "Duration": "std::time::Duration",
+    "Instant": "std::time::Instant",
+    "SystemTime": "std::time::SystemTime",
+    "Path": "std::path::Path",
+    "PathBuf": "std::path::PathBuf",
+    "OsStr": "std::ffi::OsStr",
+    "OsString": "std::ffi::OsString",
+    "SocketAddr": "std::net::SocketAddr",
+    "Shutdown": "std::net::Shutdown",
+}
+PLATFORM_BAD = set(
+    "windows android darwin macos ios freebsd netbsd openbsd dragonfly wasi emscripten hermit redox solaris illumos aix haiku horizon nto vita vxworks espidf".split()
+)
+PRELUDE_TYPES = set(
+    "Self self str bool char i8 i16 i32 i64 i128 isize u8 u16 u32 u64 u128 usize f32 f64 Option Result Vec String Box Pin "
+    "Copy Clone Debug Default Eq PartialEq Ord PartialOrd Hash Display Error From Into TryFrom TryInto Iterator IntoIterator "
+    "Extend Fn FnMut FnOnce Send Sync Sized Unpin Drop ToOwned ToString AsRef AsMut Future Some None Ok Err".split()
+)
+RUST_KEYWORDS = set(
+    "fn mut ref dyn impl for where as in const unsafe extern move async await true false let if else match return type "
+    "struct enum trait union mod use pub crate super self Self std core alloc".split()
+)
+# Features of work: io-util, net, rt-multi-thread, time, plus sync required transitively by tokio-util's `rt`.
+SKIP_SOURCE_PREFIXES = (
+    "fs/",
+    "fs.rs",
+    "process/",
+    "signal/",
+    "macros/",
+    "loom/",
+    "runtime/metrics/",
+    "runtime/tests/",
+    "runtime/time_alt/",
+    "runtime/dump.rs",
+    "runtime/io/driver/uring.rs",
+    "io/uring/",
+    "io/bsd/",
+    "io/stdin.rs",
+    "io/stdout.rs",
+    "io/stderr.rs",
+    "io/stdio_common.rs",
+    "net/windows/",
+)
+GENERATED_FORMAT = 1
+
+
+def keep_source_path(rel: str) -> bool:
+    if any(rel == prefix or rel.startswith(prefix) for prefix in SKIP_SOURCE_PREFIXES):
+        return False
+    if "/windows" in rel or rel.endswith("windows.rs"):
+        return False
+    if "/tests/" in rel or rel.endswith("mocks.rs") or rel == "runtime/tests.rs":
+        return False
+    return True
+
+
+def path_module(parts: tuple[str, ...] | list[str]) -> tuple[str, ...]:
+    parts = list(parts)
+    if parts == ["lib"]:
+        return ()
+    if parts and parts[-1] in ("mod", "lib"):
+        return tuple(parts[:-1])
+    return tuple(parts)
+
+
+def rel_module_path(rel: str) -> tuple[str, ...]:
+    return path_module(rel[:-3].split("/"))
+
+
+def std_path_ok(path: list[str]) -> bool:
+    return not any(seg in PLATFORM_BAD for seg in path)
+
+
+def parse_use_statements(use_stmt: str) -> list[tuple[list[str], str]]:
+    """Parse a `use` statement into (path segments, bound alias).`"""
+    toks = [t for t in lex(use_stmt) if t.kind != "comment"]
+    i = 0
+    if i < len(toks) and toks[i].kind == "ident" and toks[i].text == "pub":
+        i += 1
+        if i < len(toks) and toks[i].text == "(":
+            end = skip_group(toks, i)
+            i = end
+    elif i < len(toks) and toks[i].kind == "ident" and toks[i].text == "use":
+        pass
+    if i < len(toks) and toks[i].kind == "ident" and toks[i].text == "use":
+        i += 1
+    # Skip a leading `::`.
+    if i + 1 < len(toks) and toks[i].text == ":" and toks[i + 1].text == ":":
+        i += 2
+    items: list[tuple[list[str], str]] = []
+
+    def parse_tree(i: int, prefix: list[str]) -> tuple[list[tuple[list[str], str]], int]:
+        segs: list[str] = []
+        while i < len(toks):
+            tok = toks[i]
+            if tok.kind == "ident":
+                if tok.text == "as":
+                    break
+                if tok.text == "use":
+                    i += 1
+                    continue
+                segs.append(tok.text)
+                i += 1
+                if i + 1 < len(toks) and toks[i].text == ":" and toks[i + 1].text == ":":
+                    i += 2
+                    continue
+                continue
+            if tok.text == "{" or tok.text == "}" or tok.text == ",":
+                break
+            if tok.text == "*":
+                i += 1
+                return [([*prefix, *segs, "*"], "*")], i
+            i += 1
+        if i < len(toks) and toks[i].text == "as":
+            i += 1
+            alias = toks[i].text if i < len(toks) else "_"
+            i += 1
+            toks_advance = i
+            i = toks_advance
+            return [([*prefix, *segs], alias)], i
+        if i < len(toks) and toks[i].text == "{":
+            i += 1
+            out: list[tuple[list[str], str]] = []
+            while i < len(toks) and toks[i].text != "}":
+                if toks[i].text == ",":
+                    i += 1
+                    continue
+                before = i
+                sub, i = parse_tree(i, [*prefix, *segs])
+                out.extend(sub)
+                if i == before:
+                    i += 1
+            if i < len(toks) and toks[i].text == "}":
+                i += 1
+            return out, i
+        if segs:
+            if segs[-1] == "self":
+                path = [*prefix, *segs[:-1]]
+                alias = path[-1] if path else "self"
+                return [(path, alias)], i
+            return [([*prefix, *segs], segs[-1])], i
+        if i < len(toks) and toks[i].text not in ("}", ","):
+            return [], i + 1
+        return [], i
+
+    while i < len(toks):
+        if toks[i].text == ",":
+            i += 1
+            continue
+        if toks[i].text == ";":
+            break
+        before = i
+        sub, i = parse_tree(i, [])
+        items.extend(sub)
+        if i == before:
+            i += 1
+    return items
+
+
+def local_type_names(src: str) -> set[str]:
+    toks = lex(src)
+    names: set[str] = set()
+    for i, tok in enumerate(toks):
+        if tok.kind == "ident" and tok.text in ("struct", "enum", "type", "trait", "union"):
+            j = skip_comments(toks, i + 1)
+            if j < len(toks) and toks[j].kind == "ident":
+                names.add(toks[j].text)
+    return names
+
+
+def signature_type_idents(method: Method) -> set[str]:
+    """Identifiers used as types in a method signature (parameter names and path tails excluded)."""
+    texts: list[str] = []
+    for param in method.params:
+        toks = lex(param.text)
+        # find the first single ':' (not '::')
+        colon = None
+        for idx, tok in enumerate(toks):
+            if tok.text != ":":
+                continue
+            prev = toks[idx - 1].text if idx > 0 else ""
+            nxt = toks[idx + 1].text if idx + 1 < len(toks) else ""
+            if prev == ":" or nxt == ":":
+                continue
+            colon = idx
+            break
+        if colon is not None:
+            texts.append(" ".join(t.text for t in toks[colon + 1:]))
+    if method.ret:
+        texts.append(method.ret)
+    out: set[str] = set()
+    for text in texts:
+        toks = [t for t in lex(text) if t.kind == "ident"]
+        for idx, tok in enumerate(toks):
+            name = tok.text
+            if name in RUST_KEYWORDS or name in ("u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "bool", "char", "str", "Self"):
+                continue
+            prev = toks[idx - 1].text if idx > 0 else ""
+            if prev == ":":
+                # A path tail: check whether the token before that is also ':'
+                if idx > 1 and toks[idx - 2].text == ":":
+                    continue
+            out.add(name)
+    return out
+
+
+def signature_text(method: Method) -> str:
+    return (method.ret or "") + " " + " ".join(param.text for param in method.params)
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class TreeGenerator:
+    def __init__(self, source_root: Path):
+        self.source_root = source_root
+        self.parsed: dict[str, Extraction] = {}
+        self.defs: dict[tuple[str, ...], set[str]] = {}
+        self.local_names: dict[str, set[str]] = {}
+        self.public_structs: dict[str, list[StructInfo]] = {}
+        self.reexports: dict[tuple[str, ...], dict[str, tuple]] = {}
+        self.reexport_entries: dict[str, list[tuple[str, tuple]]] = {}
+        self.report: list[tuple[str, str, str]] = []
+
+        for path in sorted(source_root.rglob("*.rs")):
+            rel = path.relative_to(source_root).as_posix()
+            if not keep_source_path(rel):
+                continue
+            src = path.read_text(encoding="utf-8")
+            ex = parse_source(src, f"vendor/tokio/src/{rel}")
+            self.local_names[rel] = local_type_names(src)
+            # Deduplicate methods per (target, name) across impl blocks.
+            seen: set[tuple[str, str]] = set()
+            for block in ex.impls:
+                if not block.supported_header:
+                    continue
+                kept = []
+                for method in block.methods:
+                    key = (block.target, method.name)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    kept.append(method)
+                block.methods = kept
+            ex.structs = [
+                s
+                for s in ex.structs
+                if s.vis == "pub" and s.body_kind == "brace" and not s.has_generics and not s.has_where
+            ]
+            self.parsed[rel] = ex
+            self.public_structs[rel] = list(ex.structs)
+            mp = rel_module_path(rel)
+            names = self.defs.setdefault(mp, set())
+            for s in ex.structs:
+                names.add(s.name)
+                names.add(s.name + "Impl")
+        self.modules = {rel_module_path(rel): rel for rel in self.parsed}
+        self._collect_reexports()
+        self.included = self._included_files()
+
+    def _resolve_abs(self, abs_path: list[str]) -> tuple | None:
+        if not abs_path:
+            return None
+        parent = tuple(abs_path[:-1])
+        leaf = abs_path[-1]
+        if leaf in self.defs.get(parent, set()):
+            return ("crate", parent, leaf)
+        reexp = self.reexports.get(parent, {})
+        if leaf in reexp:
+            return reexp[leaf]
+        return None
+
+    def _resolve_from(self, current: tuple[str, ...], full_path: list[str]) -> tuple | None:
+        if not full_path:
+            return None
+        root = full_path[0]
+        if root in ("std", "core", "alloc"):
+            if not std_path_ok(full_path):
+                return None
+            return ("std", full_path)
+        if root == "crate":
+            return self._resolve_abs(full_path[1:])
+        if root == "self":
+            return self._resolve_abs(list(current) + full_path[1:])
+        if root in ("super", "super"):
+            cnt = 0
+            rest = list(full_path)
+            while rest and rest[0] == "super":
+                cnt += 1
+                rest = rest[1:]
+            base = list(current)
+            if cnt > len(base):
+                return None
+            return self._resolve_abs(base[:len(base) - cnt] + rest)
+        if root in ("super",):
+            return None
+        # Unqualified path: relative to the current module.
+        return self._resolve_abs(list(current) + full_path)
+
+    def _collect_reexports(self) -> None:
+        for _ in range(4):
+            changed = False
+            for rel, ex in self.parsed.items():
+                current = rel_module_path(rel)
+                for stmt in ex.pub_uses:
+                    for full_path, alias in parse_use_statements(stmt):
+                        if alias == "_" or alias == "*" or not full_path or full_path[-1] == "*":
+                            continue
+                        resolved = self._resolve_from(current, full_path)
+                        if resolved is None:
+                            continue
+                        if alias in self.defs.get(current, set()):
+                            continue
+                        existing = self.reexports.setdefault(current, {})
+                        if existing.get(alias) != resolved:
+                            existing[alias] = resolved
+                            changed = True
+            if not changed:
+                break
+        self.reexport_entries = {}
+        for current, mapping in self.reexports.items():
+            self.reexport_entries[current] = sorted(mapping.items())
+
+    def _included_files(self) -> list[str]:
+        included: set[str] = {"lib.rs"}
+        mod_file = self.modules
+        for rel in self.parsed:
+            if not self.public_structs.get(rel):
+                continue
+            included.add(rel)
+            mp = rel_module_path(rel)
+            for k in range(len(mp)):
+                sub = mp[:k]
+                if sub in mod_file:
+                    included.add(mod_file[sub])
+        # Parent modules needed by re-exports also need a module file.
+        for current in self.reexports:
+            if current in mod_file:
+                included.add(mod_file[current])
+                for k in range(len(current)):
+                    sub = current[:k]
+                    if sub in mod_file:
+                        included.add(mod_file[sub])
+        # Any parent file of an included child.
+        for rel in list(included):
+            mp = rel_module_path(rel)
+            for k in range(len(mp)):
+                sub = mp[:k]
+                if sub in mod_file:
+                    included.add(mod_file[sub])
+        return sorted(included)
+
+    def resolve_use_line(self, stmt: str, current: tuple[str, ...]) -> tuple[bool, set[str]]:
+        items = parse_use_statements(stmt)
+        if not items:
+            return False, set()
+        ok = True
+        bound: set[str] = set()
+        for full_path, alias in items:
+            bound.add(alias)
+            if alias in ("_", "*") or not full_path or full_path[-1] == "*":
+                ok = False
+                continue
+            if self._resolve_from(current, full_path) is None:
+                ok = False
+        return ok, bound
+
+    def _reexport_lines(self, current: tuple[str, ...]) -> list[str]:
+        lines: list[str] = []
+        for alias, resolved in self.reexport_entries.get(current, []):
+            if resolved[0] == "std":
+                path = "::".join(resolved[1])
+                lines.append(f"pub use {path};")
+            elif resolved[0] == "crate":
+                module = resolved[1]
+                leaf = resolved[2]
+                prefix = "crate" + ("::" + "::".join(module) if module else "")
+                if alias == leaf:
+                    lines.append(f"pub use {prefix}::{leaf};")
+                else:
+                    lines.append(f"pub use {prefix}::{leaf} as {alias};")
+        return lines
+
+    def generate(self) -> tuple[dict[str, str], list[tuple[str, str, str]]]:
+        outputs: dict[str, str] = {}
+        skipped: list[tuple[str, str, str]] = []
+        for rel in self.included:
+            if rel == "lib.rs":
+                continue
+            ex = self.parsed[rel]
+            current = rel_module_path(rel)
+            # Resolve imports and collect bound/unavailable names.
+            kept_uses: list[str] = []
+            unavailable: set[str] = set()
+            bound: set[str] = set()
+            for stmt in ex.uses:
+                ok, names = self.resolve_use_line(stmt, current)
+                if ok:
+                    kept_uses.append(stmt)
+                    bound |= names
+                else:
+                    unavailable |= names
+            known = set(PRELUDE_TYPES) | set(COMMON_STD) | set(self.defs.get(current, set()))
+            known |= set(self.reexports.get(current, {}))
+            known |= bound
+            ex.uses = kept_uses
+            used_common: set[str] = set()
+            for block in ex.impls:
+                if not block.supported_header:
+                    continue
+                kept_methods: list[Method] = []
+                for method in block.methods:
+                    types = signature_type_idents(method)
+                    bad = types & unavailable
+                    if bad:
+                        skipped.append((rel, block.target, method.name, "unresolved import: " + ",".join(sorted(bad))))
+                        continue
+                    sig = signature_text(method)
+                    if any(token in sig for token in ("crate::", "super::", "self::")):
+                        skipped.append((rel, block.target, method.name, "relative crate path in signature"))
+                        continue
+                    unknown = set()
+                    for ident in types:
+                        if ident in known or ident in RUST_KEYWORDS or ident in PRELUDE_TYPES:
+                            continue
+                        if ident[0].isupper() or ident in self.local_names.get(rel, set()):
+                            unknown.add(ident)
+                    if unknown:
+                        skipped.append((rel, block.target, method.name, "missing generated type: " + ",".join(sorted(unknown))))
+                        continue
+                    kept_methods.append(method)
+                    used_common |= types & set(COMMON_STD)
+                block.methods = kept_methods
+            generated = render_generated(ex, include_empty=True)
+            text = generated.text
+            skipped.extend((rel, a, b, c) for a, b, c in generated.unsupported)
+            if not generated.extracted and not text.startswith("// @"):
+                text = "// @generated by scripts/extract.py; do not edit.\n"
+            # Add standard imports for common std types used in signatures and not bound.
+            existing_bound = set()
+            for line in text.splitlines():
+                if line.startswith("use "):
+                    for tok in lex(line):
+                        if tok.kind == "ident":
+                            existing_bound.add(tok.text)
+            auto: list[str] = []
+            for name in sorted(used_common - existing_bound - set(self.defs.get(current, set())) - set(self.reexports.get(current, {}))):
+                auto.append(f"use {COMMON_STD[name]};")
+            reexports = self._reexport_lines(current)
+            if auto or reexports:
+                lines = text.splitlines()
+                insert_at = 0
+                while insert_at < len(lines) and (lines[insert_at].startswith("// @") or lines[insert_at].startswith("use ") or not lines[insert_at].strip()):
+                    insert_at += 1
+                lines[insert_at:insert_at] = auto + ([""] if auto and reexports else []) + reexports + ([""] if (auto or reexports) else [])
+                text = "\n".join(lines) + "\n"
+            if not generated.extracted and not reexports:
+                # Keep only the generated/overrideable markers for an empty module.
+                text = "".join(line + "\n" for line in generated.text.splitlines() if line.startswith("// @"))
+            outputs[rel] = text
+
+        # Module declarations.
+        children: dict[str, list[str]] = {}
+        for rel in self.included:
+            if rel == "lib.rs":
+                continue
+            mp = rel_module_path(rel)
+            if not mp:
+                continue
+            parent = mp[:-1]
+            if not parent:
+                parent_rel = "lib.rs"
+            else:
+                parent_rel = None
+                for cand in ("/".join(parent) + "/mod.rs", "/".join(parent) + ".rs"):
+                    if cand in self.included:
+                        parent_rel = cand
+                        break
+                if parent_rel is None:
+                    continue
+            children.setdefault(parent_rel, []).append(mp[-1])
+        for parent_rel, names in children.items():
+            if parent_rel == "lib.rs":
+                continue
+            decls = "\n".join(f"pub mod {name};" for name in sorted(set(names)))
+            outputs[parent_rel] = outputs[parent_rel].rstrip() + "\n\n" + decls + "\n"
+
+        top = sorted(set(children.get("lib.rs", [])))
+        lib_lines = [
+            "// @generated by scripts/extract.py from vendor/tokio/src; do not edit.",
+            "#![allow(",
+            "    dead_code,",
+            "    deprecated,",
+            "    missing_docs,",
+            "    unreachable_pub,",
+            "    unexpected_cfgs,",
+            "    unused_imports,",
+            "    unused_mut,",
+            "    unused_variables,",
+            "    clippy::module_inception,",
+            "    clippy::mut_from_ref,",
+            "    clippy::wrong_self_convention",
+            ")]",
+            "",
+        ]
+        for name in top:
+            lib_lines.append(f"pub mod {name};")
+        outputs["lib.rs"] = "\n".join(lib_lines) + "\n"
+        guard_isolation(outputs["lib.rs"], "generated lib.rs")
+        return outputs, skipped
+
+
+def format_rust_text(repo: Path, text: str, label: str) -> str:
+    config = repo / "rustfmt.toml"
+    args = ["rustfmt", "--edition", "2021", "--emit", "stdout"]
+    if config.is_file():
+        args.extend(["--config-path", str(config)])
+    result = subprocess.run(args, input=text, text=True, capture_output=True)
+    if result.returncode != 0:
+        raise ExtractError(f"rustfmt failed on generated {label}: {result.stderr.strip()}")
+    return result.stdout
+
+
+def format_outputs(repo: Path, outputs: dict[str, str]) -> dict[str, str]:
+    formatted: dict[str, str] = {}
+    for rel, text in outputs.items():
+        if rel.endswith(".rs"):
+            formatted[rel] = format_rust_text(repo, text, rel)
+        else:
+            formatted[rel] = text
+    return formatted
+
+
+def render_generated_manifest(files: dict[str, str]) -> str:
+    lines = [
+        "# Managed by scripts/extract.py. Do not edit by hand.",
+        f"format = {GENERATED_FORMAT}",
+        'source = "vendor/tokio/src"',
+        "",
+        "[files]",
+    ]
+    for rel in sorted(files):
+        lines.append(f'"{rel}" = "{sha256_text(files[rel])}"')
+    lines.append("")
+    return "\n".join(lines)
+
+
+def load_generated_manifest(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError:
+        return {}
+    if data.get("format") != GENERATED_FORMAT:
+        return {}
+    files = data.get("files")
+    return files if isinstance(files, dict) else {}
+
+
+def generate_tree(repo: Path, out_dir: Path | None = None) -> tuple[int, int, int, list[tuple[str, str, str]]]:
+    source = repo / "vendor" / "tokio" / "src"
+    out = out_dir or repo / "src"
+    generator = TreeGenerator(source)
+    outputs, skipped = generator.generate()
+    outputs = format_outputs(repo, outputs)
+    out.mkdir(parents=True, exist_ok=True)
+    manifest_path = out / "GENERATED.toml"
+    old_manifest = load_generated_manifest(manifest_path)
+    written = 0
+    for rel, text in outputs.items():
+        dest = out / rel
+        if dest.is_file() and dest.read_text(encoding="utf-8") == text:
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
+        written += 1
+    removed = 0
+    for rel in old_manifest:
+        if rel in outputs:
+            continue
+        stale = out / rel
+        if stale.is_file():
+            stale.unlink()
+            removed += 1
+    for path in sorted((p for p in out.rglob("*") if p.is_dir()), reverse=True):
+        if path == out / "examples":
+            continue
+        if not any(path.iterdir()):
+            path.rmdir()
+    manifest_path.write_text(render_generated_manifest(outputs), encoding="utf-8")
+    return len(outputs), written, removed, skipped
+
+
+def check_generated_tree(repo: Path, out_dir: Path | None = None) -> list[str]:
+    source = repo / "vendor" / "tokio" / "src"
+    out = out_dir or repo / "src"
+    generator = TreeGenerator(source)
+    outputs, _ = generator.generate()
+    outputs = format_outputs(repo, outputs)
+    issues: list[str] = []
+    manifest_path = out / "GENERATED.toml"
+    manifest = load_generated_manifest(manifest_path)
+    if not manifest:
+        issues.append(f"missing or unreadable generated manifest: {manifest_path}")
+    for rel in sorted(outputs):
+        path = out / rel
+        if not path.is_file():
+            issues.append(f"missing generated file: {path}")
+            continue
+        actual = path.read_text(encoding="utf-8")
+        if actual != outputs[rel]:
+            issues.append(f"stale generated file: {path} (run `just generate`)")
+        if manifest and manifest.get(rel) != sha256_text(outputs[rel]):
+            if not any(issue.endswith(str(path)) for issue in issues):
+                issues.append(f"generated manifest hash mismatch: {rel}")
+    for rel in sorted(manifest):
+        if rel not in outputs:
+            issues.append(f"extra generated file in manifest: {out / rel}")
+    return issues
+
+
+def cmd_generate(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve() if args.repo else REPO_ROOT
+    out = Path(args.out).resolve() if args.out else None
+    try:
+        total, written, removed, skipped = generate_tree(repo, out)
+    except ExtractError as error:
+        print(f"error  {error}", file=sys.stderr)
+        return 2
+    print(f"generated {total} files into {out or repo / 'src'}: {written} written, {removed} removed, {len(skipped)} methods skipped")
+    if args.report:
+        for rel, target, method, reason in skipped:
+            print(f"  skipped {rel} {target}::{method}: {reason}")
+    return 0
+
+
+def cmd_check_generated(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve() if args.repo else REPO_ROOT
+    out = Path(args.out).resolve() if args.out else None
+    try:
+        issues = check_generated_tree(repo, out)
+    except ExtractError as error:
+        print(f"error  {error}", file=sys.stderr)
+        return 2
+    if issues:
+        for issue in issues:
+            print(f"todo  {issue}")
+        return 1
+    print("ok: generated crate source matches the extractor")
     return 0
 
 
@@ -1564,6 +2266,17 @@ def main() -> int:
     emit_parser.add_argument("--struct", dest="struct_name", help="only emit one struct")
     emit_parser.add_argument("--out", help="write output here instead of stdout")
     emit_parser.set_defaults(func=cmd_emit)
+
+    generate_parser = sub.add_parser("generate", help="generate the tokio crate source tree from the vendored source")
+    generate_parser.add_argument("--repo", help="repository root (default: this repository)")
+    generate_parser.add_argument("--out", help="output directory (default: <repo>/src)")
+    generate_parser.add_argument("--report", action="store_true", help="print skipped methods")
+    generate_parser.set_defaults(func=cmd_generate)
+
+    check_gen_parser = sub.add_parser("check-generated", help="verify the generated crate source is up to date")
+    check_gen_parser.add_argument("--repo", help="repository root (default: this repository)")
+    check_gen_parser.add_argument("--out", help="output directory (default: <repo>/src)")
+    check_gen_parser.set_defaults(func=cmd_check_generated)
 
     override_parser = sub.add_parser("overrideable", help="list files with generic items (and update README)")
     override_parser.add_argument("paths", nargs="+")
