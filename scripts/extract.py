@@ -1339,7 +1339,11 @@ def cmd_overrideable(args: argparse.Namespace) -> int:
     for raw in args.paths:
         config = crate_source_for_root(Path(raw))
         if config is not None:
-            generator = TreeGenerator(REPO_ROOT / config.source, config)
+            try:
+                generator = TreeGenerator(REPO_ROOT / config.source, config)
+            except ExtractError as error:
+                print(f"error  {error}", file=sys.stderr)
+                return 2
             for rel in generator.included:
                 if rel == "lib.rs":
                     continue
@@ -1647,6 +1651,8 @@ def sha256_text(text: str) -> str:
 
 class TreeGenerator:
     def __init__(self, source_root: Path, config: CrateSource):
+        if not source_root.is_dir():
+            raise ExtractError(f"vendored source directory is missing: {source_root} (run `just vendor-sync {config.name}`)")
         self.source_root = source_root
         self.config = config
         self.parsed: dict[str, Extraction] = {}

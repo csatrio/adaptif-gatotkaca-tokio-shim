@@ -1,6 +1,9 @@
 # Build output
 target/
 
+# Vendored upstream snapshots: fetched locally by `just vendor-sync`, never tracked (AGENTS.md)
+/vendor/
+
 # Editor and OS files
 .DS_Store
 *.swp

@@ -22,7 +22,8 @@ named for its upstream crate and versioned with `+shim.0` metadata (`tokio` `1.5
 `0.7.20+shim.0`, `tokio-rustls` `0.26.6+shim.0`), so dependents replace the registry crates through
 `[patch.crates-io]` (`docs/QA.md`, S2, S5). Rust is the only language and lives in the workspace at the repository
 root (`Cargo.toml`, members `tokio/`, `tokio-util/`, `tokio-rustls/`); `just` runs the checks for all of it. Upstream
-sources are vendored verbatim under `vendor/<crate>/` by `scripts/vendor.py`; `scripts/extract.py` turns supported
+sources are vendored verbatim under `vendor/<crate>/` by `scripts/vendor.py` (`vendor/` is git-ignored and untracked;
+`just vendor-sync` creates the directory and fetches the pinned sources, `docs/QA.md`, S6); `scripts/extract.py` turns supported
 vendored structs and methods into implementor traits and zero-allocation delegating wrappers and generates each
 member crate's source under `<crate>/src/` (checked by `just check-generated`). The crates compile and export the
 extracted public API skeleton; their behavior is not implemented yet. `README.md` says what the workspace offers;
@@ -102,7 +103,8 @@ done directly.
   public type paths.
 - `vendor/tokio/`, `vendor/tokio-util/`, `vendor/tokio-rustls/`: the verbatim upstream source snapshots (tokio
   1.55.1, tokio-util 0.7.20, tokio-rustls 0.26.6) and their `MANIFEST.toml`; managed by `scripts/vendor.py`, never
-  edited or formatted by hand.
+  edited or formatted by hand. `vendor/` is git-ignored and not tracked; `scripts/vendor.py sync` creates the
+  directory when missing and reconstructs every crate from the pins in the script (`docs/QA.md`, S6).
 - `scripts/format_hook.sh`: formats one `.rs` file with `rustfmt.toml`; reached by `just format-file <file>`.
 - `scripts/vendor.py`: syncs `vendor/<crate>/` from a pinned upstream release, writes its hash manifest and checks it.
 - `scripts/extract.py`: extracts instance methods from vendored structs into implementor traits, emits the
@@ -184,7 +186,7 @@ repository has such tests.
 | Format one file | `just format-file <file>` |
 | Shell format check and lint | `just check-shell` |
 | Verify vendored files against their manifest | `just check-vendor` |
-| Re-vendor upstream source | `just vendor-sync <crate>` |
+| Sync pinned upstream sources (all crates without an argument) | `just vendor-sync [crate]` |
 | Vendor script self-test | `just vendor-self-test` |
 | Extractor self-test (in the gate) | `just check-extract` |
 | Report extraction for files or folders | `just extract-report <path>...` |
@@ -245,7 +247,8 @@ Rust is the only language and lives in the workspace at the root, so these rules
 - Owner of `*.rs`: `rustfmt` with `rustfmt.toml` (edition 2021, width 140, `use_small_heuristics = "Max"`). Do not
   hand-format.
 - Files under `vendor/` are vendored copies of another repository's files: never edit or format them. Change
-  `scripts/vendor.py` or the manifest and run `just vendor-sync <crate>`.
+  `scripts/vendor.py` or the manifest and run `just vendor-sync [crate]`; the directory is untracked and recreated
+  from the pinned versions in `scripts/vendor.py`.
 - After you edit a file, run `just format-file <file>`; it routes a `.rs` file to `scripts/format_hook.sh` and a `.sh`
   file to `shfmt`. Do not spend a turn on layout. `just fmt` formats everything; `just check` verifies it. Formatting is
   not automatic.
@@ -289,7 +292,8 @@ Rust is the only language and lives in the workspace at the root, so these rules
   `io-util`, `net`, `rt-multi-thread`, `time`, plus `sync` requested transitively by `tokio-util`; tokio-util: `rt`;
   tokio-rustls: `ring`) on Linux and reports every method it cannot shim.
 - Vendored files under `vendor/` are never edited by hand: change `scripts/vendor.py`, then run
-  `just vendor-sync <crate>`; `just check-vendor` is in `just check` and fails on drift.
+  `just vendor-sync [crate]` (no argument syncs all pinned crates and creates `vendor/` if missing); `just
+  check-vendor` is in `just check` and fails on drift.
 - No vendored struct keeps an upstream dependency: generated structs carry no field, parameter or return type from
   `tokio`, `tokio-rustls`, `tokio-util`, a TLS provider or another crate brought only by an upstream implementation
   detail. Those dependencies are replaced by the extracted structs and traits the implementor implements, and no

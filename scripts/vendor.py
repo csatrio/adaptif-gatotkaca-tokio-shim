@@ -3,14 +3,15 @@
 
 The upstream source is pinned by crate name and version. It is found, in order, from `--source <dir>`, from
 `$VENDOR_SOURCE`, from cargo's registry source cache, from this repository's `target/vendor-cache/`, and only for
-`sync` (unless `--offline`) from crates.io. Every vendored file is copied byte for byte and recorded in
+`sync` (unless `--offline`) from crates.io. `vendor/` is not tracked in git; `sync` creates the `vendor/` directory
+and `vendor/<crate>/` when they are missing. Every vendored file is copied byte for byte and recorded in
 `vendor/<crate>/MANIFEST.toml` with its sha256 and status (`verbatim` now; the manifest leaves room for `patched`,
 `own` and `extracted` once the extraction pass writes files).
 
 Commands, run from anywhere with `python3 -I scripts/vendor.py`:
-  sync tokio [--source DIR] [--offline]   copy the pinned upstream source into vendor/tokio/ and write the manifest
-  check [tokio] [--source DIR]            verify the vendored tree against its manifest and, when available, upstream
-  status [tokio]                          print the manifest summary
+  sync [crate] [--source DIR] [--offline] copy pinned upstream source(s) into vendor/<crate>/ and write the manifest
+  check [crate] [--source DIR]            verify the vendored tree against its manifest and, when available, upstream
+  status crate                            print the manifest summary
   self-test                               run the script's own tests in a temporary directory
 """
 
@@ -205,8 +206,10 @@ def load_manifest(path: Path, crate: Crate) -> dict:
 
 
 def sync(crate: Crate, repo: Path, explicit_source: str | None = None, allow_download: bool = True) -> tuple[int, int, int]:
+    vendor_root = repo / "vendor"
+    vendor_root.mkdir(parents=True, exist_ok=True)
     source = locate_source(crate, repo, explicit_source, allow_download)
-    out = repo / "vendor" / crate.name
+    out = vendor_root / crate.name
     out.mkdir(parents=True, exist_ok=True)
     files = selected_files(source)
     hashes: dict[str, str] = {}
@@ -278,13 +281,15 @@ def check(crate: Crate, repo: Path, explicit_source: str | None = None) -> list[
 
 
 def cmd_sync(args: argparse.Namespace) -> int:
-    crate = CRATES[args.crate]
+    names = [args.crate] if args.crate else list(CRATES)
     try:
-        total, written, removed = sync(crate, REPO_ROOT, args.source, not args.offline)
+        for name in names:
+            crate = CRATES[name]
+            total, written, removed = sync(crate, REPO_ROOT, args.source, not args.offline)
+            print(f"synced {crate.name} {crate.version}: {total} files, {written} written, {removed} removed")
     except VendorError as error:
         print(f"error  {error}", file=sys.stderr)
         return 2
-    print(f"synced {crate.name} {crate.version}: {total} files, {written} written, {removed} removed")
     return 0
 
 
@@ -325,8 +330,10 @@ def run_self_test() -> int:
         (upstream / "LICENSE").write_text("MIT\n", encoding="utf-8")
         (upstream / "src" / "lib.rs").write_text("pub mod a;\n", encoding="utf-8")
         (upstream / "src" / "a" / "mod.rs").write_text("pub struct A;\n", encoding="utf-8")
+        assert not (repo / "vendor").exists()
 
         total, written, removed = sync(crate, repo, str(upstream), allow_download=False)
+        assert (repo / "vendor").is_dir()
         assert (total, written, removed) == (4, 4, 0), (total, written, removed)
         assert (repo / "vendor" / "tokio" / "src" / "a" / "mod.rs").is_file()
         assert not check(crate, repo, str(upstream)), check(crate, repo, str(upstream))
@@ -362,7 +369,7 @@ def main() -> int:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sync_parser = sub.add_parser("sync", help="copy the pinned upstream source into vendor/<crate>/")
-    sync_parser.add_argument("crate", choices=sorted(CRATES))
+    sync_parser.add_argument("crate", nargs="?", choices=sorted(CRATES))
     sync_parser.add_argument("--source", help="path to an extracted upstream crate directory")
     sync_parser.add_argument("--offline", action="store_true", help="never download from crates.io")
     sync_parser.set_defaults(func=cmd_sync)

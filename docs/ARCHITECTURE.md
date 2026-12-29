@@ -1,6 +1,7 @@
 # Architecture
 
-Status: upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored and the extractor
+Status: upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored locally (git-ignored
+`vendor/`, recreated by `just vendor-sync`) and the extractor
 generated the three shim crates under `tokio/`, `tokio-util/` and `tokio-rustls/` (50, 8 and 3 files respectively for
 the target features on Linux); the crates compile, but runtime behavior and the methods/items the extractor cannot
 shim yet are not implemented.
@@ -42,8 +43,11 @@ implemented yet.
   (`pub(crate) use` re-exports stay available for internal module path resolution but are not emitted at a generated
   crate root). Files with generic items carry `// @overrideable` and are listed in `README.md`, "Overrideable files".
 - `vendor/<crate>/`: verbatim snapshots of upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6
-  (`src/`, `Cargo.toml.orig`, `LICENSE`) and each crate's `MANIFEST.toml` with every file's status and sha256.
-- `scripts/vendor.py`: syncs a pinned upstream crate into `vendor/<crate>/`, writes and checks the manifest.
+  (`src/`, `Cargo.toml.orig`, `LICENSE`) and each crate's `MANIFEST.toml` with every file's status and sha256. The
+  `vendor/` tree is git-ignored and untracked; the extractor reports a missing source directory rather than
+  generating from an empty tree.
+- `scripts/vendor.py`: syncs a pinned upstream crate (or all of them) into `vendor/<crate>/`, creating `vendor/` when
+  missing, writes and checks the manifest.
 - `scripts/extract.py`: parses vendored files, extracts supported inherent instance methods into `<Name>Impl: Send +
   Sync` traits with `&self` receivers, emits `<Name>` wrappers, and generates all three crate source trees into their
   member `src/` directories, filtering each to its target features and Linux.
@@ -79,6 +83,7 @@ The commands that build and test the workspace, through `just`:
 - `just build`
 - `just check`
 - `just test`
+- `just vendor-sync`
 - `just vendor-self-test`
 - `just check-extract`
 - `just generate`

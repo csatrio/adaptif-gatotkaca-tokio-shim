@@ -206,8 +206,8 @@ check-shell:
 check-vendor:
     python3 -I scripts/vendor.py check
 
-# Copy the pinned upstream source into vendor/<crate>/ and rewrite its manifest.
-vendor-sync crate="tokio":
+# Copy the pinned upstream source(s) into vendor/<crate>/ (all crates without an argument) and rewrite the manifests.
+vendor-sync crate="":
     python3 -I scripts/vendor.py sync {{ crate }}
 
 # The vendor script's own tests.

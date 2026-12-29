@@ -2,8 +2,9 @@
 
 A shim for `tokio`, `tokio-rustls` and `tokio-util`.
 
-Status: upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored under `vendor/`, and
-`scripts/extract.py` generates the three shim crates under `tokio/`, `tokio-util/` and `tokio-rustls/` for the target
+Status: upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6 are vendored locally under `vendor/`
+(git-ignored; run `just vendor-sync` to create and fill it), and `scripts/extract.py` generates the three shim crates
+under `tokio/`, `tokio-util/` and `tokio-rustls/` for the target
 dependency features on Linux: implementor traits (`<Name>Impl`) and zero-allocation `&'static dyn` delegating wrappers
 for the extracted public structs. The crates compile and export the extracted public API skeleton; runtime behavior and
 the remaining methods/items are not implemented yet.
@@ -33,8 +34,9 @@ tokio-util = { version = "0.7", default-features = false, features = ["rt"] }
 
 Rules for working in this repository are in `AGENTS.md`; the documents are indexed in `docs/README.md`.
 
-Run `just extract-report vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src` to see what the extractor
-takes from each upstream file.
+Run `just vendor-sync` first to populate the git-ignored `vendor/` directory, then
+`just extract-report vendor/tokio/src vendor/tokio-util/src vendor/tokio-rustls/src` to see what the extractor takes
+from each upstream file.
 
 ## Overrideable files
 

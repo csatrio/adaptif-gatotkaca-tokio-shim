@@ -48,6 +48,9 @@ both the workspace's history and the project changelog for tags.
 
 ### Changed
 
+- `vendor/` is git-ignored and no longer tracked (458 files removed from git); `scripts/vendor.py sync` creates the
+  `vendor/` directory when missing, `just vendor-sync` without a crate syncs all three pinned crates, and the
+  extractor reports a missing vendored source instead of generating from an empty tree.
 - The repository root is a virtual workspace manifest; the `tokio` package manifest is at `tokio/Cargo.toml` and the
   package features unchanged (`default = []`; `io-util`, `net`, `rt`, `rt-multi-thread`, `sync`, `time`). The new
   crates declare `default = []` and only their target feature (`rt`, `ring`), with no dependencies.
