@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import hashlib
+import re
 import shutil
 import subprocess
 import sys
@@ -87,6 +88,8 @@ class StructInfo:
     has_where: bool
     body_kind: str
     label: str
+    generics_text: str = ""
+    where_text: str = ""
 
 
 @dataclasses.dataclass
@@ -113,6 +116,9 @@ class Method:
     sig_tokens: list[Token]
     src: str
     forbidden: tuple[str, ...] = FORBIDDEN_DEPS
+    generics_text: str = ""
+    where_text: str = ""
+    raw_header: str = ""
 
 
 @dataclasses.dataclass
@@ -121,6 +127,29 @@ class ImplBlock:
     methods: list[Method]
     supported_header: bool
     header_note: str | None
+    attrs: list[str] = dataclasses.field(default_factory=list)
+    generics_text: str = ""
+    where_text: str = ""
+
+
+@dataclasses.dataclass
+class TraitImpl:
+    attrs: list[str]
+    docs: list[str]
+    header: str
+    trait_name: str
+    self_type: str
+    target: str
+    methods: list[Method]
+    associated: list[str]
+
+
+@dataclasses.dataclass
+class FreeFn:
+    docs: list[str]
+    attrs: list[str]
+    vis: str
+    header: str
 
 
 @dataclasses.dataclass
@@ -134,6 +163,8 @@ class Extraction:
     stripped: int  # braced structs seen
     generic_items: list[tuple[str, str]] = dataclasses.field(default_factory=list)
     pub_uses: list[str] = dataclasses.field(default_factory=list)
+    trait_impls: list[TraitImpl] = dataclasses.field(default_factory=list)
+    free_fns: list[FreeFn] = dataclasses.field(default_factory=list)
 
 
 # ---------------------------------------------------------------- lexer
@@ -428,6 +459,8 @@ class Parser:
         self.impl_issues: list[tuple[str, str]] = []
         self.generic_items: list[tuple[str, str]] = []
         self.pub_uses: list[str] = []
+        self.trait_impls: list[TraitImpl] = []
+        self.free_fns: list[FreeFn] = []
         self.forbidden: set[str] = set()
         self.collect_forbidden_aliases()
 
@@ -675,7 +708,7 @@ class Parser:
                 i = self.parse_struct(i2, vis, docs, attrs, hi)
                 continue
             if tok.kind == "ident" and tok.text == "impl":
-                i = self.parse_impl(i2, hi)
+                i = self.parse_impl(i2, docs, attrs, hi)
                 continue
             if tok.kind == "ident" and tok.text == "use":
                 end = self.skip_use(i2, hi)
@@ -692,7 +725,30 @@ class Parser:
                 _, end = self.macro_dispatch(i2, hi)
                 i = end if end > i2 else self.skip_item(i2, hi)
                 continue
+            if tok.kind == "ident" and tok.text == "fn":
+                end = self.skip_item(i2, hi)
+                body = self._find_body_open(i2, end)
+                if body is not None:
+                    self.free_fns.append(FreeFn(docs, attrs, vis, self.src[tok.start:body].strip()))
+                i = end
+                continue
             i = self.skip_item(i2, hi)
+
+    def _find_body_open(self, lo: int, hi: int) -> int | None:
+        """Find the byte offset of the opening brace of a function item, ignoring groups."""
+        j = lo
+        while j < hi:
+            tok = self.tokens[j]
+            if tok.kind == "comment":
+                j += 1
+                continue
+            if tok.text == "{" :
+                return tok.start
+            if tok.text in ("(", "["):
+                j = skip_group(self.tokens, j, hi)
+                continue
+            j += 1
+        return None
 
     # ---- structs
 
@@ -704,10 +760,14 @@ class Parser:
         name = self.tokens[j].text
         j = index_at(self.tokens, j + 1, hi)
         has_generics = False
+        generics_text = ""
         if j < hi and self.tokens[j].text == "<":
             has_generics = True
+            gen_lo = j
             j = skip_angles(self.tokens, j, hi)
+            generics_text = self.src[self.tokens[gen_lo].start:self.tokens[j - 1].end].strip()
         has_where = False
+        where_text = ""
         body_kind = "unknown"
         while j < hi:
             tok = self.tokens[j]
@@ -716,34 +776,37 @@ class Parser:
                 continue
             if tok.text == "where":
                 has_where = True
+                if not where_text:
+                    where_lo = tok.start
                 j += 1
                 continue
-            if tok.text == "{":
-                body_kind = "brace"
-                end = skip_group(self.tokens, j, hi)
-                break
-            if tok.text == "(":
-                body_kind = "tuple"
-                end = skip_group(self.tokens, j, hi)
-                k = index_at(self.tokens, end, hi)
-                if k < hi and self.tokens[k].text == ";":
-                    end = k + 1
-                break
-            if tok.text == ";":
-                body_kind = "unit"
-                end = j + 1
+            if tok.text in ("{", "(", ";"):
+                if has_where and not where_text:
+                    where_text = self.src[where_lo:tok.start].strip()
+                if tok.text == "{":
+                    body_kind = "brace"
+                    end = skip_group(self.tokens, j, hi)
+                elif tok.text == "(":
+                    body_kind = "tuple"
+                    end = skip_group(self.tokens, j, hi)
+                    k = index_at(self.tokens, end, hi)
+                    if k < hi and self.tokens[k].text == ";":
+                        end = k + 1
+                else:
+                    body_kind = "unit"
+                    end = j + 1
                 break
             j += 1
         else:
             end = hi
-        self.structs.append(StructInfo(name, vis, docs, attrs, has_generics, has_where, body_kind, self.label))
+        self.structs.append(StructInfo(name, vis, docs, attrs, has_generics, has_where, body_kind, self.label, generics_text, where_text))
         if has_generics or has_where:
             self.generic_items.append(("struct", name))
         return end
 
     # ---- impls
 
-    def parse_impl(self, i: int, hi: int) -> int:
+    def parse_impl(self, i: int, docs: list[str], attrs: list[str], hi: int) -> int:
         # tokens[i] == 'impl'
         j = i + 1
         header: list[Token] = []
@@ -753,7 +816,7 @@ class Parser:
             if tok.kind == "comment":
                 j += 1
                 continue
-            if tok.text == ";":
+            if tok.text == ";" :
                 return j + 1
             if tok.text == "{":
                 brace = j
@@ -763,36 +826,75 @@ class Parser:
         if brace is None:
             return hi
         end = skip_group(self.tokens, brace, hi)
-
+        header_raw = self.src[self.tokens[i].start:self.tokens[brace].start].strip()
         header_texts = [tok.text for tok in header]
         has_for = any(tok.kind == "ident" and tok.text == "for" for tok in header)
-        has_where = any(tok.kind == "ident" and tok.text == "where" for tok in header)
-        starts_generics = bool(header and header[0].text == "<")
-        simple_target = (
-            len(header) == 1
-            and header[0].kind == "ident"
-            and header[0].text not in ("for", "unsafe", "const", "default")
-        )
-        target = header[0].text if simple_target else None
-        if target is not None and not has_for and not has_where and not starts_generics:
+        where_idx = next((idx for idx, tok in enumerate(header) if tok.kind == "ident" and tok.text == "where"), None)
+        where_text = ""
+        if where_idx is not None:
+            where_text = self.src[header[where_idx].start:header[-1].end].strip()
+        generics_text = ""
+        if header and header[0].text == "<":
+            close = skip_angles(header, 0, len(header))
+            generics_text = self.src[header[0].start:header[close - 1].end].strip()
+
+        if has_for:
+            for_idx = next(idx for idx, tok in enumerate(header) if tok.kind == "ident" and tok.text == "for")
+            trait_part = header[:for_idx]
+            # Skip impl generics before the trait path.
+            k = 0
+            if k < len(trait_part) and trait_part[k].text == "<":
+                k = skip_angles(trait_part, k, len(trait_part))
+            trait_name = ""
+            while k < len(trait_part):
+                tok = trait_part[k]
+                if tok.kind == "ident":
+                    trait_name = tok.text
+                    k += 1
+                    if k + 1 < len(trait_part) and trait_part[k].text == ":" and trait_part[k + 1].text == ":":
+                        k += 2
+                        continue
+                    break
+                if tok.text in ("unsafe", "const"):
+                    k += 1
+                    continue
+                break
+            rest = header[for_idx + 1:]
+            target = next((tok.text for tok in rest if tok.kind == "ident"), "")
             methods: list[Method] = []
-            self.parse_impl_body(brace + 1, end - 1, methods)
-            self.impls.append(ImplBlock(target, methods, True, None))
-        else:
-            reason = "trait impl" if has_for else "generic or qualified impl"
-            if starts_generics or has_where:
-                iname = target or next((tok.text for tok in header if tok.kind == "ident" and tok.text not in ("unsafe", "const", "for")), "<impl>")
-                self.generic_items.append(("impl", iname))
-            name = target or next((tok.text for tok in header if tok.kind == "ident" and tok.text not in ("unsafe", "const")), "<impl>")
-            self.impls.append(ImplBlock(name, [], False, reason))
-            # Check for a target name after `for` to report it usefully.
-            if has_for and "for" in header_texts:
-                idx = next(k for k, tok in enumerate(header) if tok.text == "for")
-                if idx + 1 < len(header) and header[idx + 1].kind == "ident":
-                    self.impls[-1] = ImplBlock(header[idx + 1].text, [], False, reason)
+            associated: list[str] = []
+            self.parse_impl_body(brace + 1, end - 1, methods, associated)
+            self_type_end = where_idx if where_idx is not None else len(header)
+            self_type = self.src[rest[0].start:header[self_type_end - 1].end].strip() if rest and self_type_end > for_idx + 1 else ""
+            if generics_text or where_text:
+                self.generic_items.append(("impl", trait_name))
+            self.trait_impls.append(TraitImpl(attrs, docs, header_raw, trait_name, self_type, target, methods, associated))
+            return end
+
+        # Inherent impl: skip leading impl generics and find the target type name.
+        k = 0
+        if header and header[0].text == "<":
+            k = skip_angles(header, 0, len(header))
+        target = None
+        while k < len(header):
+            tok = header[k]
+            if tok.kind == "ident" and tok.text not in ("unsafe", "const", "default"):
+                target = tok.text
+                break
+            k += 1
+        if target is None:
+            return end
+        methods = []
+        self.parse_impl_body(brace + 1, end - 1, methods, None)
+        if attrs:
+            for method in methods:
+                method.attrs = list(attrs) + list(method.attrs)
+        if generics_text or where_text:
+            self.generic_items.append(("impl", target))
+        self.impls.append(ImplBlock(target, methods, True, None, attrs, generics_text, where_text))
         return end
 
-    def parse_impl_body(self, lo: int, hi: int, methods: list[Method]) -> None:
+    def parse_impl_body(self, lo: int, hi: int, methods: list[Method], associated: list[str] | None = None) -> None:
         i = lo
         while i < hi:
             i = skip_comments(self.tokens, i, hi)
@@ -808,14 +910,22 @@ class Parser:
                             j += 1
                         if j < hi:
                             body_end = skip_group(self.tokens, j, hi)
-                            self.parse_impl_body(j + 1, body_end - 1, methods)
+                            self.parse_impl_body(j + 1, body_end - 1, methods, associated)
                             i = body_end
                             continue
                     i = end
                     continue
+            item_lo = i
             docs, attrs, vis, i2 = self.parse_prefix(i, hi)
             if i2 >= hi:
                 break
+            if associated is not None and self.tokens[i2].kind == "ident" and self.tokens[i2].text in ("type", "const") and not (
+                i2 + 1 < hi and self.tokens[i2].text == "const" and self.tokens[index_at(self.tokens, i2 + 1, hi)].text == "fn"
+            ):
+                end = self.skip_item(i2, hi)
+                associated.append(self.src[self.tokens[item_lo].start:self.tokens[end - 1].end].strip())
+                i = end
+                continue
             modifiers: list[str] = []
             j = index_at(self.tokens, i2, hi)
             while j < hi:
@@ -849,9 +959,12 @@ class Parser:
         name = self.tokens[j].text
         j = index_at(self.tokens, j + 1, hi)
         has_generics = False
+        generics_text = ""
         if j < hi and self.tokens[j].text == "<":
             has_generics = True
+            gen_lo = j
             j = skip_angles(self.tokens, j, hi)
+            generics_text = self.src[self.tokens[gen_lo].start:self.tokens[j - 1].end].strip()
         j = index_at(self.tokens, j, hi)
         if j >= hi or self.tokens[j].text != "(":
             return None, self.skip_item(fn_i, hi)
@@ -880,9 +993,11 @@ class Parser:
             if ret_start is not None and k > ret_start:
                 ret_tokens = [t for t in self.tokens[ret_start:k] if t.kind != "comment"]
         has_where = False
+        where_text = ""
         k = index_at(self.tokens, k, hi)
         if k < hi and self.tokens[k].text == "where":
             has_where = True
+            where_start = self.tokens[k].start
             while k < hi:
                 tok = self.tokens[k]
                 if tok.kind == "comment":
@@ -894,7 +1009,9 @@ class Parser:
                     k = skip_group(self.tokens, k, hi)
                     continue
                 k += 1
+            where_text = self.src[where_start:self.tokens[k - 1].end].strip()
         k = index_at(self.tokens, k, hi)
+        raw_header = self.src[self.tokens[fn_i].start:self.tokens[k].start].strip() if k < hi else ""
         if k < hi and self.tokens[k].text == "{":
             end = skip_group(self.tokens, k, hi)
         elif k < hi and self.tokens[k].text == ";":
@@ -988,6 +1105,9 @@ class Parser:
             sig_tokens=sig_tokens,
             src=self.src,
             forbidden=tuple(sorted(self.forbidden)),
+            generics_text=generics_text,
+            where_text=where_text,
+            raw_header=raw_header,
         ), end
 
     def source_span(self, start: int, end: int) -> str:
@@ -1040,6 +1160,8 @@ class Parser:
             stripped,
             self.generic_items,
             self.pub_uses,
+            self.trait_impls,
+            self.free_fns,
         )
 
 
@@ -1079,37 +1201,27 @@ def method_unsupported(method: Method, src: str) -> str | None:
         return "associated function (no self receiver)"
     if method.receiver == "typed":
         return "typed self receiver"
-    if method.has_generics:
-        return "generic method (not dyn-compatible)"
-    if method.has_where:
-        return "where clause"
     for param in method.params:
         if param.pattern_error:
             return param.pattern_error
         if param.name is None:
             return "non-identifier parameter pattern"
-    # `impl Trait` in parameter or return position is not dyn-compatible.
+    # `impl Trait` in parameter or return position is not shimmed through a trait object.
     sig_text = method_signature_text(method)
     if "impl " in " ".join(sig_text.split()):
         return "impl Trait in signature"
     sig_toks = lex(sig_text)
-    dep = forbidden_in_tokens(sig_toks, 0, len(sig_toks), method.forbidden)
+    dep = forbidden_in_tokens(sig_toks, 0, len(sig_toks))
     if dep:
         return f"upstream dependency in signature: {dep}"
-    # Self replacement must not leave `Self` in an associated type conflict; nothing else to reject.
     return None
 
 
 def method_signature_text(method: Method) -> str:
     """The original signature (without docs/attrs/body) rendered from the token slice."""
-    # Reconstruct from the tokens of the method, from `fn` through the return type.
     toks = method.sig_tokens
-    # Find `fn` keyword then the params/ret before the body or `;`.
     fn_idx = next(i for i, tok in enumerate(toks) if tok.kind == "ident" and tok.text == "fn")
     j = fn_idx
-    parts: list[str] = []
-    # Build token text with safe spacing: use original source span offsets.
-    p = toks[j].start
     end_pos = toks[j].end
     i = j
     while i < len(toks):
@@ -1121,87 +1233,667 @@ def method_signature_text(method: Method) -> str:
             break
         end_pos = tok.end
         i += 1
-    # Good enough for dependency/impl checks and parsing.
-    text = method.src[toks[fn_idx].start:end_pos]
-    return text
+    return method.src[toks[fn_idx].start:end_pos]
 
 
-def render_imports(uses: list[str]) -> list[str]:
-    return uses
+# ---------------------------------------------------------------- generic/type helpers
 
 
-def render_generated(extraction: Extraction, struct_filter: str | None = None, include_empty: bool = False) -> Generated:
-    src = ""
-    structs_by_name = {s.name: s for s in extraction.structs}
+def token_pattern(text: str, params: list[str]) -> tuple[list[str], list[str]]:
+    toks = [t for t in lex(text) if t.kind != "comment"]
+    parts: list[str] = []
+    captured: list[str] = []
+    for tok in toks:
+        if tok.kind == "ident" and tok.text in params:
+            parts.append("§")
+            captured.append(tok.text)
+        elif tok.kind == "lifetime":
+            parts.append("'")
+        else:
+            parts.append(tok.text)
+    return parts, captured
+
+
+def join_type_tokens(tokens: list[str]) -> str:
+    out = ""
+    for text in tokens:
+        if not out:
+            out = text
+        elif text in (">", ",", ")", ";", "::") or out.endswith(("<", "&", "::")):
+            out += text
+        elif text in ("<", "(", "[", "."):
+            out += text
+        elif text == ":":
+            out += ": "
+        else:
+            out += " " + text
+        if text == ",":
+            out += " "
+    return out.strip()
+
+
+def split_top_text(text: str) -> list[str]:
+    toks = [t for t in lex(text) if t.kind != "comment"]
+    bounds = split_top_level(toks, 0, len(toks), ",")
+    parts = []
+    for lo, hi in bounds:
+        if lo < hi:
+            parts.append(text[toks[lo].start:toks[hi - 1].end].strip())
+    return parts
+
+
+def tuple_elements(text: str) -> list[str] | None:
+    toks = [t for t in lex(text) if t.kind != "comment"]
+    if len(toks) < 2 or toks[0].text != "(" or toks[-1].text != ")":
+        return None
+    inner = text[toks[0].end:toks[-1].start]
+    if not inner.strip():
+        return None
+    # Ensure the outer parentheses match each other (not `(A) + B`).
+    depth = 0
+    for i, tok in enumerate(toks):
+        if tok.text == "(":
+            depth += 1
+        elif tok.text == ")":
+            depth -= 1
+            if depth == 0 and i != len(toks) - 1:
+                return None
+    return split_top_text(inner)
+
+
+def rewrite_struct_type(type_text: str, params: list[str]) -> tuple[str, dict] | None:
+    """Replace struct type params in a type with `dyn Any` forms; return (trait_type, adapt_info)."""
+    if not params:
+        return type_text, {"kind": "none"}
+    parts, captured = token_pattern(type_text, params)
+    if "§" not in parts:
+        return type_text, {"kind": "none"}
+    if len(captured) == 1:
+        info = {"kind": "", "param": captured[0]}
+        if parts == ["§"]:
+            info["kind"] = "owned"
+            return "Box<dyn Any>", info
+        if parts == ["&", "§"]:
+            info["kind"] = "ref"
+            return "&dyn Any", info
+        if parts == ["&", "mut", "§"]:
+            info["kind"] = "mut_ref"
+            return "&mut dyn Any", info
+        if parts == ["Option", "<", "&", "§", ">"]:
+            info["kind"] = "opt_ref"
+            return "Option<&dyn Any>", info
+        if parts == ["Option", "<", "&", "mut", "§", ">"]:
+            info["kind"] = "opt_mut_ref"
+            return "Option<&mut dyn Any>", info
+        if parts == ["Option", "<", "§", ">"]:
+            info["kind"] = "opt_owned"
+            return "Option<Box<dyn Any>>", info
+    elems = tuple_elements(type_text)
+    if elems is not None:
+        rewritten = []
+        infos = []
+        for elem in elems:
+            result = rewrite_struct_type(elem, params)
+            if result is None:
+                return None
+            rewritten.append(result[0])
+            infos.append(result[1])
+        return "(" + ", ".join(rewritten) + ")", {"kind": "tuple", "elements": infos}
+    return None
+
+
+def adapt_expr(expr: str, info: dict) -> list[str]:
+    """Return lines that adapt the erased expression `expr` into the wrapper's original type."""
+    kind = info["kind"]
+    if kind == "none":
+        return [f"        {expr}"]
+    if kind == "tuple":
+        elements = info["elements"]
+        names = [f"__tuple_{idx}" for idx in range(len(elements))]
+        lines = [f"        let ({', '.join(names)}) = {expr};"]
+        adapted = []
+        for name, element in zip(names, elements):
+            if element["kind"] == "none":
+                adapted.append(name)
+            elif element["kind"] == "ref":
+                adapted.append(f"{name}.downcast_ref::<{element['param']}>().expect(\"wrong erased type\")")
+            elif element["kind"] == "mut_ref":
+                adapted.append(f"{name}.downcast_mut::<{element['param']}>().expect(\"wrong erased type\")")
+            elif element["kind"] == "owned":
+                adapted.append(f"*{name}.downcast::<{element['param']}>().expect(\"wrong erased type\")")
+            elif element["kind"] == "opt_ref":
+                adapted.append(f"{name}.and_then(|__value| __value.downcast_ref::<{element['param']}>())")
+            elif element["kind"] == "opt_mut_ref":
+                adapted.append(f"{name}.and_then(|__value| __value.downcast_mut::<{element['param']}>())")
+            else:
+                raise ExtractError(f"unsupported tuple element erasure: {element}")
+        lines.append("        (" + ", ".join(adapted) + ")")
+        return lines
+    param = info["param"]
+    if kind == "owned":
+        return [f"        *{expr}.downcast::<{param}>().expect(\"wrong erased type\")"]
+    if kind == "ref":
+        return [f"        {expr}.downcast_ref::<{param}>().expect(\"wrong erased type\")"]
+    if kind == "mut_ref":
+        return [f"        {expr}.downcast_mut::<{param}>().expect(\"wrong erased type\")"]
+    if kind == "opt_ref":
+        return [f"        {expr}.and_then(|__value| __value.downcast_ref::<{param}>())"]
+    if kind == "opt_mut_ref":
+        return [f"        {expr}.and_then(|__value| __value.downcast_mut::<{param}>())"]
+    if kind == "opt_owned":
+        return [f"        {expr}.map(|__value| *__value.downcast::<{param}>().expect(\"wrong erased type\"))"]
+    if kind == "tuple":
+        elements = info["elements"]
+        names = [f"__tuple_{idx}" for idx in range(len(elements))]
+        lines = [f"        let ({', '.join(names)}) = {expr};"]
+        adapted = []
+        for name, element in zip(names, elements):
+            if element["kind"] == "none":
+                adapted.append(name)
+            elif element["kind"] == "ref":
+                adapted.append(f"{name}.downcast_ref::<{element['param']}>().expect(\"wrong erased type\")")
+            elif element["kind"] == "mut_ref":
+                adapted.append(f"{name}.downcast_mut::<{element['param']}>().expect(\"wrong erased type\")")
+            elif element["kind"] == "owned":
+                adapted.append(f"*{name}.downcast::<{element['param']}>().expect(\"wrong erased type\")")
+            elif element["kind"] == "opt_ref":
+                adapted.append(f"{name}.and_then(|__value| __value.downcast_ref::<{element['param']}>())")
+            elif element["kind"] == "opt_mut_ref":
+                adapted.append(f"{name}.and_then(|__value| __value.downcast_mut::<{element['param']}>())")
+            else:
+                raise ExtractError(f"unsupported tuple element erasure: {element}")
+        lines.append("        (" + ", ".join(adapted) + ")")
+        return lines
+    raise ExtractError(f"unsupported erasure kind: {kind}")
+
+
+def parse_generic_names(generics_text: str) -> list[tuple[str, str]]:
+    text = generics_text.strip()
+    if not text.startswith("<") or not text.endswith(">"):
+        return []
+    inner = text[1:-1]
+    out: list[tuple[str, str]] = []
+    for segment in split_top_text(inner):
+        toks = [t for t in lex(segment) if t.kind != "comment"]
+        if not toks:
+            continue
+        if toks[0].kind == "lifetime":
+            out.append(("lifetime", toks[0].text))
+            continue
+        if toks[0].kind == "ident" and toks[0].text == "const":
+            if len(toks) > 1 and toks[1].kind == "ident":
+                out.append(("const", toks[1].text))
+            continue
+        if toks[0].kind == "ident":
+            out.append(("type", toks[0].text))
+    return out
+
+
+def impl_generics_text(header: str) -> str:
+    toks = [t for t in lex(header) if t.kind != "comment"]
+    idx = next((i for i, t in enumerate(toks) if t.text == "impl"), -1)
+    if idx < 0 or idx + 1 >= len(toks) or toks[idx + 1].text != "<":
+        return ""
+    try:
+        end = skip_angles(toks, idx + 1, len(toks))
+    except ExtractError:
+        return ""
+    return header[toks[idx + 1].start:toks[end - 1].end].strip()
+
+
+def trait_generics_text(header: str, trait_name: str) -> str:
+    toks = [t for t in lex(header) if t.kind != "comment"]
+    for idx, tok in enumerate(toks):
+        if tok.kind == "ident" and tok.text == trait_name:
+            if idx + 1 < len(toks) and toks[idx + 1].text == "<":
+                try:
+                    end = skip_angles(toks, idx + 1, len(toks))
+                except ExtractError:
+                    return ""
+                return header[toks[idx + 1].start:toks[end - 1].end].strip()
+            return ""
+    return ""
+
+
+def trait_generic_decl(args_text: str) -> str:
+    text = args_text.strip()
+    if not text.startswith("<") or not text.endswith(">"):
+        return ""
+    inner = text[1:-1]
+    params = []
+    for idx, arg in enumerate(split_top_text(inner)):
+        arg = arg.strip()
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", arg) or (arg.startswith("'") and re.match(r"^'[A-Za-z_][A-Za-z0-9_]*$", arg)):
+            params.append(arg)
+        else:
+            params.append(f"T{idx}")
+    return "<" + ", ".join(params) + ">" if params else ""
+
+
+def fn_name_text(header: str) -> str:
+    toks = [t for t in lex(header) if t.kind != "comment"]
+    for idx, tok in enumerate(toks):
+        if tok.kind == "ident" and tok.text == "fn" and idx + 1 < len(toks) and toks[idx + 1].kind == "ident":
+            return toks[idx + 1].text
+    return ""
+
+
+def fn_generics_text(header: str) -> str:
+    toks = [t for t in lex(header) if t.kind != "comment"]
+    idx = next((i for i, t in enumerate(toks) if t.text == "fn"), -1)
+    if idx < 0 or idx + 2 >= len(toks):
+        return ""
+    name_idx = idx + 1
+    while name_idx < len(toks) and toks[name_idx].kind != "ident":
+        name_idx += 1
+    gen_idx = name_idx + 1
+    if gen_idx >= len(toks) or toks[gen_idx].text != "<":
+        return ""
+    try:
+        end = skip_angles(toks, gen_idx, len(toks))
+    except ExtractError:
+        return ""
+    return header[toks[gen_idx].start:toks[end - 1].end].strip()
+
+
+def generic_param_list(generics_text: str) -> str:
+    names = parse_generic_names(generics_text)
+    if not names:
+        return ""
+    return "<" + ", ".join(name for _, name in names) + ">"
+
+
+def param_type_text(param: Param) -> str:
+    toks = [t for t in lex(param.text) if t.kind != "comment"]
+    for idx, tok in enumerate(toks):
+        if tok.text != ":":
+            continue
+        prev = toks[idx - 1].text if idx > 0 else ""
+        nxt = toks[idx + 1].text if idx + 1 < len(toks) else ""
+        if prev == ":" or nxt == ":":
+            continue
+        return param.text[tok.end:].strip()
+    return ""
+
+
+def bound_trait_names(text: str) -> set[str]:
+    """Identifiers in where-predicate bound position (after `:` or `+` at top level), not inside parens."""
+    toks = [t for t in lex(text) if t.kind != "comment"]
+    names: set[str] = set()
+    i = 0
+    n = len(toks)
+    while i < n:
+        tok = toks[i]
+        if tok.text == "(":
+            i = skip_group(toks, i, n)
+            continue
+        if tok.text == "<":
+            i = skip_angles(toks, i, n)
+            continue
+        if tok.text == "[":
+            i = skip_group(toks, i, n)
+            continue
+        if tok.text in (":", "+"):
+            # `::` is not a bound separator.
+            if tok.text == ":" and i + 1 < n and toks[i + 1].text == ":":
+                i += 2
+                continue
+            j = i + 1
+            while j < n and toks[j].kind == "ident" and toks[j].text in ("for",):
+                j += 1
+            # Skip higher-ranked lifetime binders `for<'a>`.
+            if j < n and toks[j].text == "for":
+                j += 1
+                if j < n and toks[j].text == "<":
+                    j = skip_angles(toks, j, n)
+            if j < n and toks[j].kind == "ident":
+                names.add(toks[j].text)
+            i = j
+            continue
+        i += 1
+    return names
+
+
+def find_fn_bound(bound_text: str, name: str) -> tuple[str, str] | None:
+    match = re.search(r"\b" + re.escape(name) + r"\s*:\s*(FnOnce|FnMut|Fn)\s*\(", bound_text)
+    if not match:
+        return None
+    depth = 1
+    idx = match.end()
+    while idx < len(bound_text) and depth:
+        if bound_text[idx] == "(":
+            depth += 1
+        elif bound_text[idx] == ")":
+            depth -= 1
+        idx += 1
+    if depth:
+        return None
+    return match.group(1), bound_text[match.end():idx - 1].strip()
+
+
+def callback_args(args: str) -> list[str]:
+    if not args.strip():
+        return []
+    return split_top_text(args)
+
+
+def render_generated(
+    extraction: Extraction,
+    struct_filter: str | None = None,
+    include_empty: bool = False,
+    placeholders: dict | None = None,
+    advanced: bool = False,
+) -> Generated:
+    placeholders = placeholders or {"types": {}, "traits": {}}
+    structs_by_name = {s.name: s for s in extraction.structs if s.vis == "pub" and s.body_kind in ("brace", "tuple")}
     methods_by_struct: dict[str, list[Method]] = {}
     for block in extraction.impls:
         if block.supported_header:
             methods_by_struct.setdefault(block.target, []).extend(block.methods)
 
+    # Gather FnOnce/FnMut/Fn callback signatures across the file for shared erased adapters.
+    callback_keys: list[tuple[str, str]] = []
+    for sinfo in structs_by_name.values():
+        for method in methods_by_struct.get(sinfo.name, []):
+            combined = (method.generics_text or "") + " " + (method.where_text or "")
+            for kind, name in parse_generic_names(method.generics_text):
+                if kind != "type":
+                    continue
+                bound = find_fn_bound(combined, name)
+                if bound is not None:
+                    key = (bound[0], bound[1])
+                    if key not in callback_keys:
+                        callback_keys.append(key)
+    callback_names: dict[tuple[str, str], str] = {}
+    for idx, key in enumerate(callback_keys):
+        if len(callback_keys) == 1 and key[0] == "FnOnce":
+            callback_names[key] = "ErasedFnOnce"
+        else:
+            stem = {"FnOnce": "ErasedFnOnce", "FnMut": "ErasedFnMut", "Fn": "ErasedFn"}[key[0]]
+            callback_names[key] = f"{stem}{idx}" if len(callback_keys) > 1 else stem
+
     extracted: list[tuple[str, list[str]]] = []
     unsupported: list[tuple[str, str, str]] = []
     skipped_structs: list[tuple[str, str]] = []
-    out_structs: list[tuple[StructInfo, list[tuple[Method, str]]]] = []
+    out_structs: list[tuple[StructInfo, list[tuple[Method, str, dict]]]] = []
+    used_erased_value = False
+    used_callbacks: list[str] = []
+    static_bounds: dict[str, set[str]] = {}
+    helper_lines: list[str] = []
+
+    def plan_method(sinfo: StructInfo, method: Method) -> tuple[dict | None, str | None]:
+        nonlocal used_erased_value
+        reason = method_unsupported(method, "")
+        if reason:
+            return None, reason
+        if not advanced:
+            if method.receiver == "typed":
+                return None, "typed self receiver"
+            if method.has_generics:
+                return None, "generic method (not dyn-compatible)"
+            if method.has_where:
+                return None, "where clause"
+            sig_toks = lex(method_signature_text(method))
+            dep = forbidden_in_tokens(sig_toks, 0, len(sig_toks), method.forbidden)
+            if dep:
+                return None, f"upstream dependency in signature: {dep}"
+        struct_lifetime_params = {name for kind, name in parse_generic_names(sinfo.generics_text) if kind == "lifetime"}
+        signature_texts = [method.ret or ""] + [param.text for param in method.params]
+        if struct_lifetime_params:
+            for text in signature_texts:
+                for tok in lex(text):
+                    if tok.kind == "lifetime" and tok.text in struct_lifetime_params:
+                        return None, "struct lifetime parameter used in method signature"
+        struct_type_params = [name for kind, name in parse_generic_names(sinfo.generics_text) if kind == "type"]
+        method_type_params = [name for kind, name in parse_generic_names(method.generics_text) if kind == "type"]
+        if any(kind == "const" for kind, _ in parse_generic_names(method.generics_text)):
+            return None, "const generic method parameter"
+        combined_bounds = (method.generics_text or "") + " " + (method.where_text or "")
+        param_rewrites: list[dict] = []
+        trait_params: list[str] = []
+        prelude: list[str] = []
+        call_args: list[str] = []
+        for param in method.params:
+            ptype = param_type_text(param)
+            name = param.name or ""
+            parts, captured = token_pattern(ptype, method_type_params)
+            if "§" in parts:
+                if parts == ["§"] and len(captured) == 1:
+                    bound = find_fn_bound(combined_bounds, captured[0])
+                    if bound is not None:
+                        key = (bound[0], bound[1])
+                        trait_name = callback_names[key]
+                        if trait_name not in used_callbacks:
+                            used_callbacks.append(trait_name)
+                        trait_params.append(f"{name}: &mut dyn {trait_name}")
+                        prelude.append(f"        let mut __{name}_adapter = {trait_name}Adapter(Some({name}));")
+                        call_args.append(f"&mut __{name}_adapter")
+                        param_rewrites.append({"kind": "callback"})
+                        continue
+                    used_erased_value = True
+                    trait_params.append(f"{name}: ErasedValue<'_>")
+                    prelude.append(f"        let mut __{name}_value = {name};")
+                    call_args.append(f"ErasedValue::new(&mut __{name}_value)")
+                    param_rewrites.append({"kind": "erased_value"})
+                    continue
+                return None, "generic method parameter used in a compound type"
+            rewrite = rewrite_struct_type(ptype, struct_type_params)
+            if rewrite is None:
+                return None, "struct type parameter used in a compound type"
+            new_type, info = rewrite
+            if info["kind"] != "none":
+                _, struct_captured = token_pattern(ptype, struct_type_params)
+                static_bounds.setdefault(sinfo.name, set()).update(struct_captured)
+                if info["kind"] == "owned":
+                    trait_params.append(f"{name}: Box<dyn Any>")
+                    call_args.append(f"Box::new({name})")
+                else:
+                    return None, "struct type parameter used in a compound parameter type"
+                param_rewrites.append({"kind": "box_param"})
+                continue
+            trait_params.append(replace_self_in_text(strip_param_mut(param.text), sinfo.name))
+            call_args.append(name)
+            param_rewrites.append({"kind": "direct"})
+
+        ret = method.ret.strip() if method.ret else ""
+        trait_ret = ""
+        ret_kind = {"kind": "none"}
+        if not advanced:
+            if ret:
+                trait_ret = replace_self_in_text(ret, sinfo.name)
+                ret_kind = {"kind": "direct"}
+        elif ret:
+            ret_toks = [t for t in lex(ret) if t.kind != "comment"]
+            wrapper_target = None
+            if ret_toks and ret_toks[0].kind == "ident" and ret_toks[0].text in structs_by_name:
+                if len(ret_toks) == 1:
+                    wrapper_target = ret_toks[0].text
+                elif ret_toks[1].text == "<":
+                    try:
+                        end = skip_angles(ret_toks, 1, len(ret_toks))
+                        if end == len(ret_toks):
+                            wrapper_target = ret_toks[0].text
+                    except ExtractError:
+                        wrapper_target = None
+            if wrapper_target is not None:
+                trait_ret = f"&'static dyn {wrapper_target}Impl"
+                ret_kind = {"kind": "struct_return", "target": wrapper_target}
+            else:
+                parts, captured = token_pattern(ret, method_type_params)
+                if "§" in parts:
+                    return None, "generic method return type is not a generated wrapper struct"
+                rewrite = rewrite_struct_type(ret, struct_type_params)
+                if rewrite is None:
+                    return None, "struct type parameter used in a compound return type"
+                new_ret, info = rewrite
+                if info["kind"] != "none":
+                    _, struct_captured = token_pattern(ret, struct_type_params)
+                    static_bounds.setdefault(sinfo.name, set()).update(struct_captured)
+                    trait_ret = new_ret
+                    ret_kind = {"kind": "adapt", "info": info}
+                elif ret == "Self" or "Self" in [t.text for t in lex(ret) if t.kind == "ident"]:
+                    trait_ret = replace_self_in_text(ret, sinfo.name)
+                    ret_kind = {"kind": "direct"}
+                else:
+                    trait_ret = ret
+                    ret_kind = {"kind": "direct"}
+        return {
+            "trait_params": trait_params,
+            "trait_ret": trait_ret,
+            "ret_kind": ret_kind,
+            "prelude": prelude,
+            "call_args": call_args,
+        }, None
 
     seen_methods: set[tuple[str, str]] = set()
     for sinfo in extraction.structs:
         if struct_filter and sinfo.name != struct_filter:
             continue
-        if sinfo.body_kind != "brace":
-            skipped_structs.append((sinfo.name, f"{sinfo.body_kind} struct (only braced structs are extracted)"))
+        if not advanced:
+            if sinfo.body_kind != "brace":
+                skipped_structs.append((sinfo.name, f"{sinfo.body_kind} struct (only braced structs are extracted)"))
+                continue
+            if sinfo.has_generics:
+                skipped_structs.append((sinfo.name, "generic struct"))
+                continue
+            if sinfo.has_where:
+                skipped_structs.append((sinfo.name, "struct with a where clause"))
+                continue
+        elif sinfo.vis != "pub" or sinfo.body_kind not in ("brace", "tuple"):
+            skipped_structs.append((sinfo.name, f"{sinfo.body_kind} struct (only public braced/tuple structs are extracted)"))
             continue
-        if sinfo.has_generics:
-            skipped_structs.append((sinfo.name, "generic struct"))
-            continue
-        if sinfo.has_where:
-            skipped_structs.append((sinfo.name, "struct with a where clause"))
+        if not advanced and (sinfo.vis != "pub" or sinfo.body_kind != "brace"):
             continue
         methods = methods_by_struct.get(sinfo.name, [])
-        good: list[tuple[Method, str]] = []
+        good: list[tuple[Method, str, dict]] = []
         for method in methods:
             key = (sinfo.name, method.name)
             if key in seen_methods:
                 unsupported.append((sinfo.name, method.name, "duplicate method name in another impl block"))
                 continue
             seen_methods.add(key)
-            reason = method_unsupported(method, src)
+            plan, reason = plan_method(sinfo, method)
             if reason:
                 unsupported.append((sinfo.name, method.name, reason))
             else:
-                good.append((method, sinfo.name))
+                assert plan is not None
+                good.append((method, sinfo.name, plan))
         if not good and not include_empty:
             skipped_structs.append((sinfo.name, "no supported instance methods"))
             continue
-        extracted.append((sinfo.name, [m.name for m, _ in good]))
+        extracted.append((sinfo.name, [m.name for m, _, _ in good]))
         out_structs.append((sinfo, good))
 
-    # Impl blocks that target a struct not in this file.
-    known = set(structs_by_name)
-    for block in extraction.impls:
-        if block.supported_header and block.target not in known:
-            for method in block.methods:
-                unsupported.append((block.target, method.name, "impl target is not defined in this file"))
+    # Callback adapter helper definitions.
+    for key, name in callback_names.items():
+        if name not in used_callbacks:
+            continue
+        kind, args = key
+        arg_types = callback_args(args)
+        arg_names = [f"arg{idx}" for idx in range(len(arg_types))]
+        params = ", ".join(f"{arg_name}: {arg_type}" for arg_name, arg_type in zip(arg_names, arg_types))
+        call = ", ".join(arg_names)
+        if kind == "FnOnce":
+            helper_lines.append(f"pub trait {name} {{")
+            helper_lines.append(f"    fn call(&mut self, {params});" if params else "    fn call(&mut self);")
+            helper_lines.append("}")
+            helper_lines.append("")
+            helper_lines.append(f"pub struct {name}Adapter<F>(pub Option<F>);")
+            helper_lines.append("")
+            helper_lines.append(f"impl<F: {kind}({args})> {name} for {name}Adapter<F> {{")
+            helper_lines.append(f"    fn call(&mut self, {params}) {{" if params else "    fn call(&mut self) {")
+            helper_lines.append("        if let Some(__callback) = self.0.take() {")
+            helper_lines.append(f"            __callback({call});")
+            helper_lines.append("        }")
+            helper_lines.append("    }")
+            helper_lines.append("}")
+            helper_lines.append("")
+    if used_erased_value:
+        helper_lines.extend(
+            [
+                "pub struct ErasedValue<'a> {",
+                "    ptr: *mut (),",
+                "    _marker: PhantomData<&'a mut ()>,",
+                "}",
+                "",
+                "impl<'a> ErasedValue<'a> {",
+                "    pub fn new<T>(value: &'a mut T) -> Self {",
+                "        Self { ptr: value as *mut T as *mut (), _marker: PhantomData }",
+                "    }",
+                "}",
+                "",
+            ]
+        )
 
-    overrideable = bool(extraction.generic_items)
+    overrideable = (not advanced) and bool(extraction.generic_items)
     lines: list[str] = []
     lines.append(f"// @generated by scripts/extract.py from {extraction.source_label}; do not edit.")
     if overrideable:
         lines.append("// @overrideable: generic items are not shimmed here; the implementor may replace this file.")
     if extraction.uses:
         lines.extend(extraction.uses)
+    uses_text = "\n".join(extraction.uses)
+    had_imports = bool(extraction.uses)
+    if advanced:
+        if not re.search(r"\bPhantomData\b", uses_text):
+            lines.append("use std::marker::PhantomData;")
+            had_imports = True
+        if not re.search(r"\bAny\b", uses_text):
+            lines.append("use std::any::Any;")
+            had_imports = True
+    if had_imports:
         lines.append("")
+
+    # Placeholder external types and traits so all referenced signatures compile without upstream deps.
+    for name, arity in (sorted(placeholders.get("types", {}).items()) if advanced else []):
+        if not arity:
+            lines.append(f"pub struct {name};")
+            lines.append("")
+            continue
+        params = []
+        phantom = []
+        for idx, kind in enumerate(arity):
+            if kind == "lifetime":
+                lname = f"'a{idx}" if idx else "'a"
+                params.append(lname)
+                phantom.append(f"&{lname} ()")
+            else:
+                tname = f"T{idx}"
+                params.append(tname)
+                phantom.append(tname)
+        phantom_type = phantom[0] if len(phantom) == 1 else "(" + ", ".join(phantom) + ")"
+        lines.append(f"pub struct {name}<{', '.join(params)}>(pub PhantomData<{phantom_type}>);")
+        lines.append("")
+    for name, detail in (sorted(placeholders.get("traits", {}).items()) if advanced else []):
+        lines.append(f"pub trait {name}{detail.get('generics', '')} {{")
+        seen_assoc: set[str] = set()
+        for assoc in detail.get("associated", []):
+            match = re.match(r"^(?:pub\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)\s*=", assoc)
+            if match and match.group(1) not in seen_assoc:
+                seen_assoc.add(match.group(1))
+                lines.append(f"    type {match.group(1)};")
+        seen_methods: set[str] = set()
+        for header in detail.get("methods", []):
+            header = " ".join(header.split())
+            header = re.sub(r"\bmut\s+(self\s*:)", r"\1", header)
+            mname = fn_name_text(header)
+            if mname in seen_methods:
+                continue
+            seen_methods.add(mname)
+            lines.append(f"    {header};")
+        lines.append("}")
+        lines.append("")
+    lines.extend(helper_lines)
+
     for sinfo, good in out_structs:
         trait_name = f"{sinfo.name}Impl"
         vis = sinfo.vis
-        trait_vis = vis if vis else ""
-        wrapper_vis = vis if vis else ""
+        generics = sinfo.generics_text
+        struct_type_params = [name for kind, name in parse_generic_names(generics) if kind == "type"]
         for doc in sinfo.docs:
             lines.append(doc)
-        if trait_vis:
-            lines.append(f"{trait_vis} trait {trait_name}: Send + Sync {{")
-        else:
-            lines.append(f"trait {trait_name}: Send + Sync {{")
-        for method, _ in good:
+        lines.append(f"{vis} trait {trait_name}: Send + Sync {{")
+        for method, _, plan in good:
             for doc in method.docs:
                 lines.append(f"    {doc}")
             for attr in method.attrs:
@@ -1209,37 +1901,50 @@ def render_generated(extraction: Extraction, struct_filter: str | None = None, i
                 if root == "inline":
                     continue
                 lines.append(f"    {attr}")
-            params_sig = [render_trait_param(p, sinfo.name) for p in method.params]
-            if params_sig:
-                trait_params = "&self, " + ", ".join(params_sig)
-            else:
-                trait_params = "&self"
-            ret = replace_self(method.src, lex(method.ret or ""), 0, len(lex(method.ret or "")), sinfo.name) if method.ret else ""
-            # Simpler and reliable: replace whole-word Self in the return string via lexer spans.
-            if method.ret:
-                ret = replace_self_in_text(method.ret, sinfo.name)
+            trait_params = list(plan["trait_params"])
+            sig = "&self" + (", " + ", ".join(trait_params) if trait_params else "")
+            ret = plan["trait_ret"]
             ret_part = f" -> {ret}" if ret else ""
-            lines.append(f"    fn {method.name}({trait_params}){ret_part};")
+            lines.append(f"    fn {method.name}({sig}){ret_part};")
         lines.append("}")
         lines.append("")
+
         for doc in sinfo.docs:
             lines.append(doc)
-        if wrapper_vis:
-            lines.append(f"{wrapper_vis} struct {sinfo.name} {{")
-        else:
-            lines.append(f"struct {sinfo.name} {{")
+        args = generic_param_list(generics)
+        where_struct = f" {sinfo.where_text}" if sinfo.where_text else ""
+        lines.append(f"{vis} struct {sinfo.name}{generics}{where_struct} {{")
         lines.append(f"    implementation: &'static dyn {trait_name},")
+        phantom_items = []
+        for kind, name in parse_generic_names(generics):
+            if kind == "lifetime":
+                phantom_items.append(f"&{name} ()")
+            elif kind == "type":
+                phantom_items.append(name)
+        if phantom_items:
+            phantom_type = phantom_items[0] if len(phantom_items) == 1 else "(" + ", ".join(phantom_items) + ")"
+            lines.append(f"    _marker: PhantomData<{phantom_type}>,")
         lines.append("}")
         lines.append("")
-        construct_vis = vis + " " if vis else ""
-        lines.append(f"impl {sinfo.name} {{")
-        lines.append(f"    {construct_vis}fn construct(implementation: &'static dyn {trait_name}) -> Self {{")
-        lines.append("        Self { implementation }")
+        construct_where = f" {sinfo.where_text}" if sinfo.where_text else ""
+        lines.append(f"impl{generics} {sinfo.name}{args}{construct_where} {{")
+        lines.append(f"    {vis} fn construct(implementation: &'static dyn {trait_name}) -> Self {{")
+        if phantom_items:
+            lines.append("        Self { implementation, _marker: PhantomData }")
+        else:
+            lines.append("        Self { implementation }")
         lines.append("    }")
         lines.append("}")
         lines.append("")
-        lines.append(f"impl {sinfo.name} {{")
-        for method, _ in good:
+
+        extra_static = sorted(static_bounds.get(sinfo.name, set()))
+        where_parts = []
+        if sinfo.where_text:
+            where_parts.append(sinfo.where_text.strip()[len("where"):].strip() if sinfo.where_text.strip().startswith("where") else sinfo.where_text.strip())
+        where_parts.extend(f"{param}: 'static" for param in extra_static)
+        where_clause = (" where " + ", ".join(part for part in where_parts if part)) if where_parts else ""
+        lines.append(f"impl{generics} {sinfo.name}{args}{where_clause} {{")
+        for method, _, plan in good:
             for doc in method.docs:
                 lines.append(f"    {doc}")
             for attr in method.attrs:
@@ -1251,13 +1956,66 @@ def render_generated(extraction: Extraction, struct_filter: str | None = None, i
             params_sig = [render_wrapper_param(p) for p in method.params]
             receiver = method.receiver_text or "&self"
             sig_params = receiver + (", " + ", ".join(params_sig) if params_sig else "")
+            method_generics = method.generics_text
+            where_part = f" {method.where_text}" if method.where_text else ""
             ret = method.ret
             ret_part = f" -> {ret}" if ret else ""
             vis_prefix = (method.vis + " ") if method.vis else ""
-            lines.append(f"    {vis_prefix}fn {method.name}({sig_params}){ret_part} {{")
-            args = ", ".join(p.name for p in method.params if p.name)
-            lines.append(f"        self.implementation.{method.name}({args})")
+            lines.append(f"    {vis_prefix}fn {method.name}{method_generics}({sig_params}){ret_part}{where_part} {{")
+            lines.extend(plan["prelude"])
+            call_args = ", ".join(plan["call_args"])
+            call = f"self.implementation.{method.name}({call_args})"
+            ret_kind = plan["ret_kind"]
+            kind = ret_kind.get("kind", "none")
+            if kind == "struct_return":
+                target = ret_kind["target"]
+                target_struct = structs_by_name[target]
+                lines.append(f"        let __implementation = {call};")
+                if target_struct.generics_text:
+                    lines.append("        " + f"{target} {{ implementation: __implementation, _marker: PhantomData }}")
+                else:
+                    lines.append("        " + f"{target} {{ implementation: __implementation }}")
+            elif kind == "adapt":
+                lines.append(f"        let __result = {call};")
+                lines.extend(adapt_expr("__result", ret_kind["info"]))
+            else:
+                lines.append(f"        {call}")
             lines.append("    }")
+        lines.append("}")
+        lines.append("")
+
+    # Trait implementations from the upstream file, emitted as compiling shims on the wrappers.
+    known_struct_names = set(structs_by_name)
+    emitted_traits: set[str] = set()
+    for ti in (extraction.trait_impls if advanced else []):
+        if ti.target not in known_struct_names:
+            continue
+        for attr in ti.attrs:
+            lines.append(attr)
+        lines.append(ti.header + " {")
+        for assoc in ti.associated:
+            for line in assoc.splitlines():
+                lines.append("    " + line.strip())
+        seen_raw: set[str] = set()
+        for method in ti.methods:
+            header = method.raw_header
+            if header in seen_raw:
+                continue
+            seen_raw.add(header)
+            lines.append("    " + " ".join(header.split()) + " {")
+            lines.append("        unimplemented!()")
+            lines.append("    }")
+        lines.append("}")
+        lines.append("")
+
+    for fn in (extraction.free_fns if advanced else []):
+        for doc in fn.docs:
+            lines.append(doc)
+        for attr in fn.attrs:
+            lines.append(attr)
+        header = " ".join(fn.header.split())
+        lines.append(f"{fn.vis + ' ' if fn.vis else ''}{header} {{")
+        lines.append("    unimplemented!()")
         lines.append("}")
         lines.append("")
 
@@ -1471,12 +2229,13 @@ class CrateSource:
     source: str
     out: str
     skip_prefixes: tuple[str, ...]
+    advanced: bool = False
 
 
 CRATE_SOURCES = {
     "tokio": CrateSource("tokio", "vendor/tokio/src", "tokio/src", SKIP_SOURCE_PREFIXES),
     "tokio-util": CrateSource("tokio-util", "vendor/tokio-util/src", "tokio-util/src", TOKIO_UTIL_SKIP_SOURCE_PREFIXES),
-    "tokio-rustls": CrateSource("tokio-rustls", "vendor/tokio-rustls/src", "tokio-rustls/src", TOKIO_RUSTLS_SKIP_SOURCE_PREFIXES),
+    "tokio-rustls": CrateSource("tokio-rustls", "vendor/tokio-rustls/src", "tokio-rustls/src", TOKIO_RUSTLS_SKIP_SOURCE_PREFIXES, advanced=True),
 }
 
 
@@ -1684,11 +2443,20 @@ class TreeGenerator:
                     seen.add(key)
                     kept.append(method)
                 block.methods = kept
-            ex.structs = [
-                s
-                for s in ex.structs
-                if s.vis == "pub" and s.body_kind == "brace" and not s.has_generics and not s.has_where
-            ]
+            if config.advanced:
+                ex.structs = [
+                    s
+                    for s in ex.structs
+                    if s.vis == "pub" and s.body_kind in ("brace", "tuple")
+                ]
+            else:
+                ex.structs = [
+                    s
+                    for s in ex.structs
+                    if s.vis == "pub" and s.body_kind == "brace" and not s.has_generics and not s.has_where
+                ]
+            if config.advanced:
+                ex.generic_items = []
             self.parsed[rel] = ex
             self.public_structs[rel] = list(ex.structs)
             mp = rel_module_path(rel)
@@ -1802,8 +2570,12 @@ class TreeGenerator:
         ok = True
         bound: set[str] = set()
         for full_path, alias in items:
+            if alias == "_":
+                if not full_path or self._resolve_from(current, full_path) is None:
+                    ok = False
+                continue
             bound.add(alias)
-            if alias in ("_", "*") or not full_path or full_path[-1] == "*":
+            if alias == "*" or not full_path or full_path[-1] == "*":
                 ok = False
                 continue
             if self._resolve_from(current, full_path) is None:
@@ -1852,34 +2624,199 @@ class TreeGenerator:
             known |= set(self.reexports.get(current, {}))
             known |= bound
             ex.uses = kept_uses
+
+            def raw_safe(text: str) -> bool:
+                toks = lex(text)
+                if forbidden_in_tokens(toks, 0, len(toks)) is not None:
+                    return False
+                return not any(token in text for token in ("crate::", "super::", "self::"))
+
             used_common: set[str] = set()
-            for block in ex.impls:
-                if not block.supported_header:
-                    continue
-                kept_methods: list[Method] = []
-                for method in block.methods:
-                    types = signature_type_idents(method)
-                    bad = types & unavailable
-                    if bad:
-                        skipped.append((rel, block.target, method.name, "unresolved import: " + ",".join(sorted(bad))))
+            if not self.config.advanced:
+                ex.free_fns = []
+                ex.trait_impls = []
+                for block in ex.impls:
+                    if not block.supported_header:
                         continue
-                    sig = signature_text(method)
-                    if any(token in sig for token in ("crate::", "super::", "self::")):
-                        skipped.append((rel, block.target, method.name, "relative crate path in signature"))
-                        continue
-                    unknown = set()
-                    for ident in types:
-                        if ident in known or ident in RUST_KEYWORDS or ident in PRELUDE_TYPES:
+                    kept_methods: list[Method] = []
+                    for method in block.methods:
+                        types = signature_type_idsents = signature_type_idents(method)
+                        bad = types & unavailable
+                        if bad:
+                            skipped.append((rel, block.target, method.name, "unresolved import: " + ",".join(sorted(bad))))
                             continue
-                        if ident[0].isupper() or ident in self.local_names.get(rel, set()):
-                            unknown.add(ident)
-                    if unknown:
-                        skipped.append((rel, block.target, method.name, "missing generated type: " + ",".join(sorted(unknown))))
+                        sig = signature_text(method)
+                        if any(token in sig for token in ("crate::", "super::", "self::")):
+                            skipped.append((rel, block.target, method.name, "relative crate path in signature"))
+                            continue
+                        unknown = set()
+                        for ident in types:
+                            if ident in known or ident in RUST_KEYWORDS or ident in PRELUDE_TYPES:
+                                continue
+                            if ident[0].isupper() or ident in self.local_names.get(rel, set()):
+                                unknown.add(ident)
+                        if unknown:
+                            skipped.append((rel, block.target, method.name, "missing generated type: " + ",".join(sorted(unknown))))
+                            continue
+                        kept_methods.append(method)
+                        used_common |= types & set(COMMON_STD)
+                    block.methods = kept_methods
+                generated = render_generated(ex, include_empty=True, advanced=False)
+            else:
+                safe_free_fns: list[FreeFn] = []
+                seen_free_names: set[str] = set()
+                for fn in ex.free_fns:
+                    if not raw_safe(fn.header):
                         continue
-                    kept_methods.append(method)
-                    used_common |= types & set(COMMON_STD)
-                block.methods = kept_methods
-            generated = render_generated(ex, include_empty=True)
+                    name = fn_name_text(fn.header)
+                    if name in seen_free_names:
+                        continue
+                    seen_free_names.add(name)
+                    safe_free_fns.append(fn)
+                ex.free_fns = safe_free_fns
+                safe_trait_impls: list[TraitImpl] = []
+                for ti in ex.trait_impls:
+                    if not raw_safe(ti.header) or any(not raw_safe(assoc) for assoc in ti.associated):
+                        continue
+                    ti.methods = [method for method in ti.methods if raw_safe(method.raw_header)]
+                    safe_trait_impls.append(ti)
+                ex.trait_impls = safe_trait_impls
+
+                used_common: set[str] = set()
+                for block in ex.impls:
+                    if not block.supported_header:
+                        continue
+                    kept_methods: list[Method] = []
+                    for method in block.methods:
+                        types = signature_type_idents(method)
+                        sig = signature_text(method)
+                        if any(token in sig for token in ("crate::", "super::", "self::")):
+                            skipped.append((rel, block.target, method.name, "relative crate path in signature"))
+                            continue
+                        kept_methods.append(method)
+                        used_common |= types & set(COMMON_STD)
+                    block.methods = kept_methods
+
+                # Generic parameter names declared in this file (not external types).
+                generic_names: set[str] = set()
+                for sinfo in ex.structs:
+                    generic_names.update(name for _, name in parse_generic_names(sinfo.generics_text))
+                for block in ex.impls:
+                    generic_names.update(name for _, name in parse_generic_names(block.generics_text))
+                    for method in block.methods:
+                        generic_names.update(name for _, name in parse_generic_names(method.generics_text))
+                associated_names: set[str] = set()
+                for ti in ex.trait_impls:
+                    for assoc in ti.associated:
+                        match = re.match(r"^(?:pub\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)\s*=", assoc)
+                        if match:
+                            associated_names.add(match.group(1))
+                    generic_names.update(name for _, name in parse_generic_names(impl_generics_text(ti.header)))
+                    for method in ti.methods:
+                        generic_names.update(name for _, name in parse_generic_names(fn_generics_text(method.raw_header)))
+                for fn in ex.free_fns:
+                    generic_names.update(name for _, name in parse_generic_names(fn_generics_text(fn.header)))
+
+                # External names that need local placeholder definitions.
+                external: set[str] = {name for name in unavailable if name and name[0].isupper()}
+                snippets: list[str] = []
+                for block in ex.impls:
+                    if not block.supported_header:
+                        continue
+                    for method in block.methods:
+                        external.update(n for n in signature_type_idents(method) if n and n[0].isupper())
+                        if method.ret:
+                            snippets.append(method.ret)
+                        for param in method.params:
+                            snippets.append(param.text)
+                def uppercase_type_tokens(text: str) -> set[str]:
+                    toks = [t for t in lex(text) if t.kind != "comment"]
+                    names: set[str] = set()
+                    for idx, tok in enumerate(toks):
+                        if tok.kind != "ident" or not tok.text or not tok.text[0].isupper():
+                            continue
+                        if idx >= 2 and toks[idx - 1].text == ":" and toks[idx - 2].text == ":":
+                            continue
+                        names.add(tok.text)
+                    return names
+
+                for ti in ex.trait_impls:
+                    snippets.append(ti.header)
+                    snippets.extend(ti.associated)
+                    for assoc in ti.associated:
+                        external.update(uppercase_type_tokens(assoc))
+                    for method in ti.methods:
+                        snippets.append(method.raw_header)
+                        external.update(uppercase_type_tokens(method.raw_header))
+                    external.update(uppercase_type_tokens(ti.header))
+                for fn in ex.free_fns:
+                    snippets.append(fn.header)
+                    external.update(uppercase_type_tokens(fn.header))
+                excluded = known | generic_names | associated_names | RUST_KEYWORDS | set(PRELUDE_TYPES)
+                external = {name for name in external if name not in excluded}
+                # Trait impl target names are placeholder traits; others are placeholder structs.
+                trait_impl_names: set[str] = set()
+                for ti in ex.trait_impls:
+                    if ti.trait_name in external and ti.trait_name not in known:
+                        trait_impl_names.add(ti.trait_name)
+                # Names used as trait bounds in where clauses are placeholder traits too.
+                for block in ex.impls:
+                    for method in block.methods:
+                        if method.where_text:
+                            trait_impl_names.update(
+                                name for name in bound_trait_names(method.where_text) if name in external and name[0].isupper()
+                            )
+                        if block.generics_text:
+                            trait_impl_names.update(
+                                name for name in bound_trait_names(block.generics_text) if name in external and name[0].isupper()
+                            )
+                for ti in ex.trait_impls:
+                    trait_impl_names.update(
+                        name for name in bound_trait_names(ti.header) if name in external and name[0].isupper()
+                    )
+                for fn in ex.free_fns:
+                    trait_impl_names.update(
+                        name for name in bound_trait_names(fn.header) if name in external and name[0].isupper()
+                    )
+                placeholder_types: dict[str, list[str]] = {}
+                for name in sorted(external - trait_impl_names):
+                    arity: list[str] = []
+                    for snippet in snippets:
+                        toks = [t for t in lex(snippet) if t.kind != "comment"]
+                        for idx, tok in enumerate(toks[:-1]):
+                            if tok.kind == "ident" and tok.text == name and toks[idx + 1].text == "<":
+                                end = skip_angles(toks, idx + 1, len(toks))
+                                segs = split_top_level(toks, idx + 2, end - 1, ",")
+                                kinds = []
+                                for lo, hi in segs:
+                                    if lo >= hi:
+                                        continue
+                                    first = toks[lo]
+                                    kinds.append("lifetime" if first.kind == "lifetime" else "type")
+                                if len(kinds) > len(arity):
+                                    arity = kinds
+                    placeholder_types[name] = arity
+                placeholder_traits: dict[str, dict] = {}
+                for name in sorted(trait_impl_names):
+                    details = {"associated": [], "methods": [], "generics": ""}
+                    for ti in ex.trait_impls:
+                        if ti.trait_name != name:
+                            continue
+                        if not details["generics"]:
+                            details["generics"] = trait_generic_decl(trait_generics_text(ti.header, name))
+                        for assoc in ti.associated:
+                            if assoc not in details["associated"]:
+                                details["associated"].append(assoc)
+                        for method in ti.methods:
+                            if method.raw_header not in details["methods"]:
+                                details["methods"].append(method.raw_header)
+                    placeholder_traits[name] = details
+                generated = render_generated(
+                    ex,
+                    include_empty=True,
+                    placeholders={"types": placeholder_types, "traits": placeholder_traits},
+                    advanced=True,
+                )
             text = generated.text
             skipped.extend((rel, a, b, c) for a, b, c in generated.unsupported)
             if not generated.extracted and not text.startswith("// @"):
@@ -1902,7 +2839,7 @@ class TreeGenerator:
                     insert_at += 1
                 lines[insert_at:insert_at] = auto + ([""] if auto and reexports else []) + reexports + ([""] if (auto or reexports) else [])
                 text = "\n".join(lines) + "\n"
-            if not generated.extracted and not reexports:
+            if not generated.extracted and not reexports and not ex.trait_impls and not ex.free_fns:
                 # Keep only the generated/overrideable markers for an empty module.
                 text = "".join(line + "\n" for line in generated.text.splitlines() if line.startswith("// @"))
             outputs[rel] = text
@@ -2351,6 +3288,19 @@ def run_self_test() -> int:
         run = subprocess.run([str(binary)], text=True, capture_output=True)
         if run.returncode != 0:
             raise AssertionError(f"generated fixture tests failed:\n{run.stdout}\n{run.stderr}")
+
+        extraction = parse_source(FIXTURE, "fixture.rs")
+        advanced = render_generated(
+            extraction,
+            advanced=True,
+            placeholders={"types": {"UpstreamStream": []}, "traits": {}},
+        )
+        advanced_methods = dict(advanced.extracted)["Counter"]
+        assert "generic" in advanced_methods, advanced_methods
+        assert "fn generic(&self, _value: ErasedValue<'_>);" in advanced.text, advanced.text
+        assert "fn generic<T>(&self, _value: T)" in advanced.text, advanced.text
+        assert "pub struct UpstreamStream;" in advanced.text, advanced.text
+        assert not advanced.overrideable
 
     print("self-test: ok")
     return 0

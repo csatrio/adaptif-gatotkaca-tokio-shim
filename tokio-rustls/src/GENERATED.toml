@@ -3,6 +3,6 @@ format = 1
 source = "vendor/tokio-rustls/src"
 
 [files]
-"client.rs" = "83de3789b98b8bd564faa3d71953b4dcbec59cb313e963ad8abd6b1c74c65e11"
-"lib.rs" = "e49c01eae325207057d2bd23eafab2219fbe9376e3483d0139a031b2215f7916"
-"server.rs" = "f6378e92b0f799867dc42149d4c7bac9553fd0d81df2870977acfa64039b751b"
+"client.rs" = "4d6e52af919dbe993b68e041fa6747067fe57bd875571dad6850608a69ccf1bf"
+"lib.rs" = "b00e433a178145830ad7c15e6458206d8f2fc6e4e6913ef40a4e89a5c6b96566"
+"server.rs" = "256e2fe1a370bdbfca9939db6517e8c64d13ec6fc5bfb90311cefd84d2e23039"

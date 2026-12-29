@@ -48,6 +48,16 @@ both the workspace's history and the project changelog for tags.
 
 ### Changed
 
+- `scripts/extract.py` advanced extraction mode for `tokio-rustls`: public generic and tuple structs, generic
+  inherent methods, trait impls and top-level functions are parsed; generic methods use erased dispatch
+  (`ErasedValue`, erased callback adapters) and struct type parameters use `dyn Any`/`PhantomData`; unresolved
+  upstream signature types and traits get local placeholder definitions. `tokio-rustls/src/client.rs` now contains all
+  32 upstream functions (15 inherent methods, 16 trait-impl methods, 1 free function; previously only `early_data` was
+  extracted), with wrapper, trait-impl and free-function signatures matching the original; `server.rs` extracts 29 of
+  32 (`new`, `from_parts` associated functions and `ClientHello` inline rustls path remain skipped). The extractor
+  self-test also checks advanced generic shimming.
+- `tokio/src/examples/extraction.rs` remains the hand-written `&'static dyn` reference; `tokio` and `tokio-util`
+  generated sources are unchanged by the advanced mode.
 - `vendor/` is git-ignored and no longer tracked (458 files removed from git); `scripts/vendor.py sync` creates the
   `vendor/` directory when missing, `just vendor-sync` without a crate syncs all three pinned crates, and the
   extractor reports a missing vendored source instead of generating from an empty tree.
@@ -63,3 +73,5 @@ both the workspace's history and the project changelog for tags.
 ## Retired decisions
 
 - S4 (2026-12-29): `scripts/extract.py generate` produces the single `tokio` crate source under root `src/` — retired because one generated tree is not enough for three patched packages; replaced by S5, which generates one member crate per upstream crate in the workspace.
+- S3 (2026-12-29): extraction emits one `<Name>Impl` trait per struct and leaves generic items `@overrideable` — retired because the user decided generic items are shimmed too and every method of `tokio-rustls/src/client.rs` must be extracted with matching signatures; replaced by S7, which shims generic structs/methods and trait impls in advanced mode.
+- S5 (2026-12-29): `scripts/extract.py generate` produces each member crate from public braced non-generic structs and leaves generic items overrideable — retired because S7 adds generic/tuple structs, generic methods, trait impls and placeholder types for `tokio-rustls` while keeping legacy extraction for `tokio` and `tokio-util`.

@@ -45,8 +45,6 @@ generated file carries `// @overrideable`, and the implementor may replace the w
 list with `just overrideable-list`.
 
 <!-- overrideable:begin -->
-- `tokio-rustls/src/client.rs` — generic struct, generic impl, generic method
-- `tokio-rustls/src/server.rs` — generic struct, generic impl, generic method
 - `tokio-util/src/sync/cancellation_token.rs` — generic struct, generic impl, generic method
 - `tokio-util/src/task/spawn_pinned.rs` — generic method
 - `tokio-util/src/task/task_tracker.rs` — generic struct, generic impl, generic method
@@ -63,12 +61,12 @@ list with `just overrideable-list`.
 - `tokio/src/runtime/event_loop/mod.rs` — generic struct, generic impl, generic method
 - `tokio/src/runtime/handle.rs` — generic struct, generic method
 - `tokio/src/runtime/local_runtime/runtime.rs` — generic method
-- `tokio/src/runtime/mod.rs` — generic struct, generic impl
+- `tokio/src/runtime/mod.rs` — generic struct, generic impl, generic method
 - `tokio/src/runtime/runtime.rs` — generic method
-- `tokio/src/runtime/task/mod.rs` — generic struct, generic impl
+- `tokio/src/runtime/task/mod.rs` — generic struct, generic impl, generic method
 - `tokio/src/runtime/task/trace/mod.rs` — generic struct, generic impl, generic method
 - `tokio/src/sync/notify.rs` — generic struct, generic impl, generic method
 - `tokio/src/sync/semaphore.rs` — generic struct, generic impl
 - `tokio/src/task/local.rs` — generic struct, generic impl, generic method
-- `tokio/src/task/task_local.rs` — generic struct, generic impl
+- `tokio/src/task/task_local.rs` — generic struct, generic impl, generic method
 <!-- overrideable:end -->

@@ -41,7 +41,12 @@ implemented yet.
 - Generated files contain `<Name>Impl` traits, `<Name>` wrappers holding `&'static dyn <Name>Impl`, `construct`
   constructors and `#[inline]` delegating methods; they preserve `pub use` re-exports that target generated structs
   (`pub(crate) use` re-exports stay available for internal module path resolution but are not emitted at a generated
-  crate root). Files with generic items carry `// @overrideable` and are listed in `README.md`, "Overrideable files".
+  crate root). `tokio-rustls` uses the extractor's advanced mode (`docs/QA.md`, S7): generic and tuple structs,
+  generic methods, trait impls and top-level functions are shimmed with erased dispatch (`ErasedValue`, callback
+  adapters, `dyn Any`/`PhantomData`) and local placeholder types/traits replace unresolved upstream signature types;
+  `tokio-rustls/src/client.rs`-style files keep wrapper/trait-impl/function signatures matching upstream. `tokio` and
+  `tokio-util` use legacy mode: files with generic items carry `// @overrideable` and are listed in `README.md`,
+  "Overrideable files".
 - `vendor/<crate>/`: verbatim snapshots of upstream `tokio` 1.55.1, `tokio-util` 0.7.20 and `tokio-rustls` 0.26.6
   (`src/`, `Cargo.toml.orig`, `LICENSE`) and each crate's `MANIFEST.toml` with every file's status and sha256. The
   `vendor/` tree is git-ignored and untracked; the extractor reports a missing source directory rather than
@@ -50,7 +55,9 @@ implemented yet.
   missing, writes and checks the manifest.
 - `scripts/extract.py`: parses vendored files, extracts supported inherent instance methods into `<Name>Impl: Send +
   Sync` traits with `&self` receivers, emits `<Name>` wrappers, and generates all three crate source trees into their
-  member `src/` directories, filtering each to its target features and Linux.
+  member `src/` directories, filtering each to its target features and Linux. Advanced mode (tokio-rustls) also handles
+  generic/tuple structs, generic methods, trait impls, top-level functions and placeholder external types/traits;
+  legacy mode (tokio, tokio-util) keeps non-generic extraction and `@overrideable` markers.
 - `scripts/format_hook.sh`: formats one non-vendored `.rs` file with `rustfmt.toml`.
 - `Justfile`: build, format, lint, test, vendor and gate recipes for the workspace.
 

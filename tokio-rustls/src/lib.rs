@@ -16,5 +16,12 @@
 pub mod client;
 pub mod server;
 
+pub use crate::client::Connect;
+pub use crate::client::FallibleConnect;
 pub use crate::client::TlsConnector;
+pub use crate::client::TlsConnectorWithAlpn;
+pub use crate::server::Accept;
+pub use crate::server::FallibleAccept;
+pub use crate::server::LazyConfigAcceptor;
+pub use crate::server::StartHandshake;
 pub use crate::server::TlsAcceptor;
