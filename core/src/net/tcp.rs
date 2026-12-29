@@ -363,7 +363,7 @@ impl<B: NetImpl> TcpSocket<B> {
     /// The system's error. `Unsupported` for a socket that the caller opened, without an address, or on unix without
     /// [`set_reuseaddr`](Self::set_reuseaddr): the listeners here always have it there, as std's.
     pub fn listen(self, backlog: u32) -> io::Result<TcpListener<B>> {
-        let Options { addr, reuse_addr, reuse_port, .. } = match &self.0 {
+        let Options { addr, reuse_addr, reuse_port, nodelay } = match &self.0 {
             Kind::New { options, .. } => *lock(options),
             #[cfg(any(unix, windows))]
             Kind::Opened(_) => return unsupported(OPENED),
@@ -374,7 +374,10 @@ impl<B: NetImpl> TcpSocket<B> {
         if reuse_addr != cfg!(unix) {
             return unsupported("SO_REUSEADDR is on for every listener on unix, and off elsewhere");
         }
-        crate::current::<B>().listen_tcp(addr, reuse_port, backlog).map(TcpListener)
+        let handle = crate::current::<B>();
+        let listener =
+            if nodelay { handle.listen_tcp_nodelay(addr, reuse_port, backlog) } else { handle.listen_tcp(addr, reuse_port, backlog) };
+        listener.map(TcpListener)
     }
 }
 

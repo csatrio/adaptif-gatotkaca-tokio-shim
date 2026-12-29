@@ -7,6 +7,26 @@ both the workspace's history and the project changelog for tags.
 
 ## [Unreleased]
 
+## [v2.1.0] - 2026-12-30
+
+Of a bug hunt. A runtime that was written for v2.0.0 compiles unchanged.
+
+### Added
+
+- `NetImpl::listen_tcp_nodelay`, which a runtime may have. `TcpSocket::listen` calls it after `set_nodelay(true)`; the option was dropped without a word.
+
+### Fixed
+
+- `core/`: `mpsc::Sender::send` returned `Ok` for a value that nobody would receive, if the receiver was dropped after there was room again and before the sender ran. So did
+  `Semaphore::acquire` of a semaphore that was closed in between.
+- `core/`: `UdpSocket::try_io` said `WouldBlock` for ever if nobody awaited the socket, also to a loop that tried again and again. It now runs the operation, at the price of a system call.
+- `core/`: `blocking_lock` and the like waited for ever in a task whose budget was used up.
+
+### Changed
+
+- `core/`: calls that tokio refuses with a panic are refused here, too: `spawn_local` on a runtime that is not a `LocalRuntime`, or from another thread than the one that made it, whose task
+  panicked later and elsewhere; and `block_in_place` in the `block_on` of a runtime of one thread.
+
 ## [v2.0.0] - 2026-12-30
 
 ### Added

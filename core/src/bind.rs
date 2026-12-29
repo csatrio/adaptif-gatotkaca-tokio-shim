@@ -165,11 +165,11 @@ macro_rules! tokio {
                 $crate::task::spawn_blocking(f)
             }
 
-            /// Runs a future that is not `Send` on this thread, which is in the `block_on` of a `LocalRuntime`.
+            /// Runs a future that is not `Send` on this thread, which has made the current runtime, a `LocalRuntime`.
             ///
             /// # Panics
             ///
-            /// Panics outside a runtime, and on one that runs its tasks on a pool.
+            /// Panics outside a runtime, and on any other.
             #[cfg(feature = "rt")]
             #[track_caller]
             pub fn spawn_local<F>(future: F) -> JoinHandle<F::Output>

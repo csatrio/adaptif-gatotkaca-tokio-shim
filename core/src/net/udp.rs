@@ -227,16 +227,15 @@ impl<B: NetImpl> UdpSocket<B> {
         Poll::Ready(Ok(()))
     }
 
-    /// Runs an operation of the caller's on the socket, if it is ready for it. `WouldBlock` from the operation ends the readiness.
+    /// Runs an operation of the caller's on the socket. `WouldBlock` from the operation ends the readiness.
+    ///
+    /// tokio does not run it on a socket that is not ready. Here nothing tells of a socket that became so unless somebody waits for it, so the
+    /// operation finds out.
     ///
     /// # Errors
     ///
-    /// `WouldBlock` if the socket is not ready, or the error of `f`.
+    /// The error of `f`, `WouldBlock` if the socket is not ready.
     pub fn try_io<R>(&self, interest: Interest, f: impl FnOnce() -> io::Result<R>) -> io::Result<R> {
-        let ready = interest.is_readable() && self.readable.is_set() || interest.is_writable() && self.writable.is_set();
-        if !ready {
-            return Err(io::ErrorKind::WouldBlock.into());
-        }
         self.clearing(interest, f())
     }
 

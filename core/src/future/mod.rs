@@ -35,7 +35,8 @@ pub(crate) fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::from(Arc::new(Unpark(thread::current())));
     let (mut future, mut cx) = (std::pin::pin!(future), Context::from_waker(&waker));
     loop {
-        match future.as_mut().poll(&mut cx) {
+        // Without the budget of a task around it: once that is used up every poll would be `Pending`, for ever.
+        match crate::task::coop::with_unconstrained(|| future.as_mut().poll(&mut cx)) {
             Poll::Ready(output) => return output,
             Poll::Pending => thread::park(),
         }

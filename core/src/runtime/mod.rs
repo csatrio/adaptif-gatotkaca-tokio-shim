@@ -5,6 +5,7 @@
 mod builder;
 mod handle;
 
+use std::cell::RefCell;
 use std::fmt;
 use std::io;
 use std::marker::PhantomData;
@@ -137,7 +138,37 @@ pub struct LocalOptions {
 #[derive(Debug)]
 pub struct LocalRuntime<B: HandleImpl> {
     runtime: Runtime<B>,
+    /// Behind the runtime, whose tasks are dropped first.
+    _local: Local,
     _thread: PhantomData<*mut ()>,
+}
+
+thread_local! {
+    /// The numbers of the living `LocalRuntime`s that this thread has made.
+    static LOCAL: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread has made the runtime `id`, as a [`LocalRuntime`].
+pub(crate) fn is_local_here(id: u64) -> bool {
+    LOCAL.try_with(|local| local.borrow().contains(&id)).unwrap_or(false)
+}
+
+/// An entry in `LOCAL`.
+#[derive(Debug)]
+struct Local(u64);
+
+impl Local {
+    fn new(id: u64) -> Self {
+        LOCAL.with_borrow_mut(|local| local.push(id));
+        Self(id)
+    }
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        // The list may be gone already, in the destructor of another thread-local. Then nobody finds the entry.
+        let _ = LOCAL.try_with(|local| local.borrow_mut().retain(|id| *id != self.0));
+    }
 }
 
 impl<B: HandleImpl> LocalRuntime<B> {
@@ -151,7 +182,8 @@ impl<B: HandleImpl> LocalRuntime<B> {
     }
 
     fn of(runtime: Runtime<B>) -> Self {
-        Self { runtime, _thread: PhantomData }
+        let _local = Local::new(runtime.handle().backend().runtime_id());
+        Self { runtime, _local, _thread: PhantomData }
     }
 
     /// A handle that spawns work here from any thread.

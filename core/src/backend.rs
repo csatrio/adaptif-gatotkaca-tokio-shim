@@ -266,6 +266,16 @@ mod net {
         /// The system's error.
         fn listen_tcp(&self, addr: SocketAddr, reuse_port: bool, backlog: u32) -> io::Result<Self::TcpListener>;
 
+        /// As [`listen_tcp`](Self::listen_tcp), with `TCP_NODELAY` on the listener. Linux, for one, hands it on to the connections.
+        ///
+        /// # Errors
+        ///
+        /// The system's error. `Unsupported` from a backend that does not have this.
+        fn listen_tcp_nodelay(&self, addr: SocketAddr, reuse_port: bool, backlog: u32) -> io::Result<Self::TcpListener> {
+            let _ = (addr, reuse_port, backlog);
+            Err(io::ErrorKind::Unsupported.into())
+        }
+
         /// Sets an option of a socket that the caller opened.
         ///
         /// # Errors

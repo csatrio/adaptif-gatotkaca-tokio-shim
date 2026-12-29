@@ -256,14 +256,26 @@ impl Future for Take<'_> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        if !matches!(this.place, Place::Taken) {
+        {
             let mut state = this.semaphore.0.lock();
             match this.place {
-                Place::Waiting(id) if state.granted.remove(&id) => {}
+                Place::Done => panic!("polled after completion"),
+                // First, as in tokio: who got its permits and did not know yet is refused, too. Else a value is sent to a receiver that is gone.
                 _ if state.closed => {
+                    let has_permits = match this.place {
+                        Place::Taken => true,
+                        Place::Waiting(id) => state.granted.remove(&id),
+                        Place::New | Place::Done => false,
+                    };
+                    if has_permits {
+                        // Nobody waits for them any more.
+                        state.permits += this.wants;
+                    }
                     this.place = Place::Done;
                     return Poll::Ready(Err(AcquireError(())));
                 }
+                Place::Taken => {}
+                Place::Waiting(id) if state.granted.remove(&id) => {}
                 Place::Waiting(id) => {
                     let old = state.waiting.insert(id, Waiter { wants: this.wants, waker: cx.waker().clone() });
                     drop(state);
@@ -278,7 +290,6 @@ impl Future for Take<'_> {
                     this.place = Place::Waiting(id);
                     return Poll::Pending;
                 }
-                Place::Taken | Place::Done => panic!("polled after completion"),
             }
             this.place = Place::Taken;
         }

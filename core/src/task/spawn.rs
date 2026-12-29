@@ -39,11 +39,11 @@ where
     JoinHandle::new(crate::current::<B>().spawn_blocking(f))
 }
 
-/// Runs a future that is not `Send` on this thread, which is in the `block_on` of a `LocalRuntime`.
+/// Runs a future that is not `Send` on this thread, which has made the current runtime, a `LocalRuntime`.
 ///
 /// # Panics
 ///
-/// Panics outside a runtime, and on one that runs its tasks on a pool.
+/// Panics outside a runtime, and on any other, as tokio does.
 #[track_caller]
 pub fn spawn_local<B, F>(future: F) -> JoinHandle<B, F::Output>
 where
@@ -52,7 +52,11 @@ where
     F::Output: 'static,
 {
     let handle = crate::current::<B>();
-    assert!(handle.is_current_thread(), "`spawn_local` called from outside of a `task::LocalSet` or `runtime::LocalRuntime`");
+    // No other thread may touch the future: not one that has only entered the runtime, nor the one that a runtime which is `Send` moves to.
+    assert!(
+        crate::runtime::is_local_here(handle.runtime_id()),
+        "`spawn_local` called from outside of a `task::LocalSet` or `runtime::LocalRuntime`"
+    );
     JoinHandle::new(handle.spawn_here(future))
 }
 
@@ -70,7 +74,7 @@ where
     match B::try_current() {
         Some(handle) => {
             assert!(
-                !(handle.is_current_thread() && handle.current_worker().is_some()),
+                !(handle.is_current_thread() && (handle.current_worker().is_some() || handle.is_driven_here())),
                 "can call blocking only when running on the multi-threaded runtime"
             );
             handle.block_in_place(f)
